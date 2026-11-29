@@ -13,6 +13,8 @@ export const SETTINGS: SettingDef[] = [
   { key: "CLAUDE_MODEL" },
   { key: "HF_API_KEY_ID" },
   { key: "HF_API_KEY_SECRET", secret: true },
+  // Pazarlama: müşteri bulma (yalnız yönetim paneli)
+  { key: "GOOGLE_PLACES_API_KEY", secret: true },
   { key: "PAY_BANK" }, { key: "PAY_HOLDER" }, { key: "PAY_IBAN" },
   { key: "CONTACT_EMAIL" }, { key: "CONTACT_WHATSAPP" },
   { key: "COMPANY_NAME" }, { key: "COMPANY_ADDRESS" },
