@@ -65,7 +65,7 @@
 </div>
 
 <div id="app" hidden>
-  <header><b>Planhane Yönetim</b><nav class="tabs"><button id="tabUsers" class="on">Kullanıcılar</button><button id="tabSettings">Ayarlar</button></nav><span class="sp"></span><button id="backup">Yedek indir</button><button id="refresh">Yenile</button><button id="logout">Çıkış</button></header>
+  <header><b>Planhane Yönetim</b><nav class="tabs"><button id="tabUsers" class="on">Kullanıcılar</button><button id="tabLeads">Müşteri bul</button><button id="tabSettings">Ayarlar</button></nav><span class="sp"></span><button id="backup">Yedek indir</button><button id="refresh">Yenile</button><button id="logout">Çıkış</button></header>
   <main id="usersView">
     <div class="cards" id="stats"></div>
     <div class="row" style="margin-bottom:10px">
@@ -77,6 +77,36 @@
       <tbody id="users"></tbody>
     </table></div>
     <p class="muted small">Havale/EFT geldiğinde: açıklamadaki müşteri numarasını (MN-…) arayın, kullanıcıyı açın, plan ve ay seçip "Aboneliği aç" deyin. Süresi bitmemiş abonelik kaldığı yerden uzatılır.</p>
+  </main>
+  <main id="leadsView" hidden>
+    <section class="set">
+      <h2>Müşteri bul (Google Haritalar)</h2>
+      <p class="muted small" id="leadInfo">Sektör ve il seçip arayın. Sonuçlar aşağıdaki listeye eklenir; birden fazla arama yapıp hepsini tek CSV olarak indirebilirsiniz. Aynı arama 24 saat içinde tekrar ücretlenmez.</p>
+      <div class="grid">
+        <div class="fld"><label>Sektör</label><input id="lSector" list="sectorList" placeholder="ör. Mimarlık ofisi" /><datalist id="sectorList"></datalist></div>
+        <div class="fld"><label>İl</label><select id="lIl"></select></div>
+        <div class="fld"><label>İlçe (isteğe bağlı)</label><input id="lIlce" placeholder="ör. İzmit" /></div>
+        <div class="fld"><label>En fazla sonuç</label><select id="lMax"><option value="20">20 (1 istek)</option><option value="40">40 (2 istek)</option><option value="60" selected>60 (3 istek)</option></select></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label class="small"><input type="checkbox" id="lStrict" checked /> Yalnız seçilen il/ilçedeki adresler</label>
+        <span class="sp" style="flex:1"></span>
+        <button class="primary" id="lSearch">Ara</button>
+      </div>
+      <div class="small" id="lMsg" style="margin-top:8px"></div>
+    </section>
+    <div class="row" style="margin-bottom:8px">
+      <b id="lCount">Liste boş</b>
+      <input id="lFilter" placeholder="Listede ara" style="flex:1;min-width:160px" />
+      <label class="small"><input type="checkbox" id="lPhoneOnly" /> Telefonu olanlar</label>
+      <button id="lCsv">CSV indir</button>
+      <button id="lClear" class="danger">Listeyi temizle</button>
+    </div>
+    <div class="wrap"><table>
+      <thead><tr><th>Firma</th><th>Telefon</th><th class="hide-sm">Web</th><th class="hide-sm">Puan</th><th class="hide-sm">Arama</th><th></th></tr></thead>
+      <tbody id="leads"></tbody>
+    </table></div>
+    <p class="muted small" id="lUsage"></p>
   </main>
   <main id="settingsView" hidden></main>
 </div>
@@ -118,14 +148,17 @@ $("#loginForm").onsubmit = async (e) => {
   await load().catch(() => {});
 };
 $("#logout").onclick = async () => { await fetch("/api/admin/logout", { method: "POST", credentials: "same-origin" }).catch(() => {}); showLogin(); };
-$("#refresh").onclick = () => ($("#settingsView").hidden ? load() : loadSettings());
-const showTab = (set) => {
-  $("#usersView").hidden = set; $("#settingsView").hidden = !set;
-  $("#tabUsers").classList.toggle("on", !set); $("#tabSettings").classList.toggle("on", set);
-  if (set) loadSettings().catch((e) => alert(e.message));
+$("#refresh").onclick = () => (!$("#settingsView").hidden ? loadSettings() : !$("#leadsView").hidden ? loadLeads() : load());
+const showTab = (tab) => {
+  for (const [v, b] of [["usersView", "tabUsers"], ["leadsView", "tabLeads"], ["settingsView", "tabSettings"]]) {
+    const on = v === tab + "View"; $("#" + v).hidden = !on; $("#" + b).classList.toggle("on", on);
+  }
+  if (tab === "settings") loadSettings().catch((e) => alert(e.message));
+  if (tab === "leads") loadLeads().catch((e) => alert(e.message));
 };
-$("#tabUsers").onclick = () => showTab(false);
-$("#tabSettings").onclick = () => showTab(true);
+$("#tabUsers").onclick = () => showTab("users");
+$("#tabLeads").onclick = () => showTab("leads");
+$("#tabSettings").onclick = () => showTab("settings");
 $("#backup").onclick = async () => {
   const r = await fetch("/api/admin/backup", { credentials: "same-origin" });
   if (!r.ok) return alert("Yedek alınamadı");
@@ -266,6 +299,9 @@ async function loadSettings(note) {
         ${fld("HF_API_KEY_SECRET", "Higgsfield Secret")}
       </div>`,
       `<button data-test="claude">Claude'u dene</button><button data-test="higgsfield">Higgsfield'ı dene</button>`)}
+    ${box("mkt", "Pazarlama: müşteri bulma", `"Müşteri bul" sekmesindeki aramalar Google Places API ile yapılır, ücreti bu Google Cloud hesabından ödenir. Durum: <b>${S.hasPlaces ? "açık" : "kapalı"}</b>. Anahtar yalnız sunucuda kullanılır, abonelere hiçbir şey gösterilmez.`,
+      `<div class="grid">${fld("GOOGLE_PLACES_API_KEY", "Google Places API anahtarı", { help: 'console.cloud.google.com → API\'ler ve Hizmetler → Kimlik bilgileri. Projede "Places API (New)" açık olmalı.' })}</div>`,
+      `<button data-test="places">Google Places'ı dene</button>`)}
     ${box("pay", "Ödeme ve iletişim bilgileri", "Uygulamadaki \"Abone ol\" ekranında, kullanım koşulları ve KVKK sayfalarında görünür.",
       `<div class="grid">
         ${fld("PAY_BANK", "Banka")}${fld("PAY_HOLDER", "Hesap sahibi")}${fld("PAY_IBAN", "IBAN", { ph: "TR.." })}
@@ -314,11 +350,11 @@ async function loadSettings(note) {
     const sec = b.closest("section").id; save(sec, { [b.dataset.reset]: null }, "Sıfırlandı.");
   }));
   V.querySelectorAll("[data-test]").forEach((b) => (b.onclick = async () => {
-    const v = vals("ai"); msg("ai", "Deneniyor…");
+    const sec = b.closest("section").id, v = vals(sec), k = b.dataset.test; msg(sec, "Deneniyor…");
     try {
-      const r = await api("/api/admin/settings/test", b.dataset.test === "claude" ? { kind: "claude", key: v.ANTHROPIC_API_KEY, model: v.CLAUDE_MODEL } : { kind: "higgsfield", keyId: v.HF_API_KEY_ID, secret: v.HF_API_KEY_SECRET });
-      msg("ai", r.message + (v.ANTHROPIC_API_KEY || v.HF_API_KEY_SECRET ? " Kaydetmeyi unutmayın." : ""));
-    } catch (e) { msg("ai", e.message, true); }
+      const r = await api("/api/admin/settings/test", k === "claude" ? { kind: "claude", key: v.ANTHROPIC_API_KEY, model: v.CLAUDE_MODEL } : k === "places" ? { kind: "places", key: v.GOOGLE_PLACES_API_KEY } : { kind: "higgsfield", keyId: v.HF_API_KEY_ID, secret: v.HF_API_KEY_SECRET });
+      msg(sec, r.message + (v.ANTHROPIC_API_KEY || v.HF_API_KEY_SECRET || v.GOOGLE_PLACES_API_KEY ? " Kaydetmeyi unutmayın." : ""));
+    } catch (e) { msg(sec, e.message, true); }
   }));
   $("#addPlan").onclick = () => $("#planRows").insertAdjacentHTML("beforeend", planRow({ id: "", label: "", priceTry: 0, generate: 0, render: 0, features: [] }));
   $("#planRows").onclick = (e) => { if (e.target.matches("[data-del]")) e.target.closest("tr").remove(); };
@@ -330,6 +366,72 @@ async function loadSettings(note) {
     } catch (e) { msg("adm", e.message, true); }
   };
 }
+
+// ---------- Müşteri bul (Google Places) ----------
+const LK = "pn.leads";
+let leads = []; let leadMeta = null;
+try { leads = JSON.parse(localStorage.getItem(LK) || "[]"); } catch { leads = []; }
+const saveLeads = () => { try { localStorage.setItem(LK, JSON.stringify(leads)); } catch {} };
+// Cep telefonu (05xx) ise WhatsApp bağlantısı
+const wa = (p) => { const n = String(p || "").replace(/\D/g, ""); return /^05\d{9}$/.test(n) ? `https://wa.me/9${n}` : ""; };
+async function loadLeads() {
+  if (!leadMeta) {
+    leadMeta = await api("/api/admin/places/meta");
+    $("#sectorList").innerHTML = leadMeta.sectors.map((x) => `<option value="${esc(x)}">`).join("");
+    let last = ""; try { last = localStorage.getItem("pn.leadIl") || ""; } catch {}
+    $("#lIl").innerHTML = leadMeta.iller.map((x) => `<option ${x === (last || "Kocaeli") ? "selected" : ""}>${esc(x)}</option>`).join("");
+  } else Object.assign(leadMeta, await api("/api/admin/places/meta"));
+  showUsage(leadMeta);
+  if (!leadMeta.hasKey) { $("#lMsg").innerHTML = `<span style="color:var(--bad)">Google Places anahtarı girilmemiş. Ayarlar → "Pazarlama: müşteri bulma" bölümünden ekleyin.</span>`; }
+  renderLeads();
+}
+function showUsage(u) {
+  $("#lUsage").innerHTML = `Bu ay ${u.monthSearches} arama, ${u.monthRequests} Google isteği. Her istek en fazla 20 sonuç getirir; Google telefon/web alanlı aramalarda ayda belli bir sayıya kadar ücretsiz, sonrası 1000 istek başına yaklaşık 35 $ ücretlendirir (Google Cloud'da bütçe uyarısı koyun).`;
+}
+function shownLeads() {
+  const q = $("#lFilter").value.trim().toLocaleLowerCase("tr"), ph = $("#lPhoneOnly").checked;
+  return leads.filter((l) => (!ph || l.phone) && (!q || `${l.name} ${l.address} ${l.search}`.toLocaleLowerCase("tr").includes(q)));
+}
+function renderLeads() {
+  const list = shownLeads();
+  $("#lCount").textContent = leads.length ? `${leads.length} firma${list.length !== leads.length ? ` (${list.length} gösteriliyor)` : ""}` : "Liste boş";
+  $("#leads").innerHTML = list.map((l) => `<tr>
+    <td><b>${esc(l.name)}</b><div class="muted small">${esc(l.address)}${l.type ? " · " + esc(l.type) : ""}</div></td>
+    <td class="small">${l.phone ? `<a href="tel:${esc(l.intlPhone || l.phone)}">${esc(l.phone)}</a>${wa(l.phone) ? ` · <a href="${wa(l.phone)}" target="_blank" rel="noopener">WhatsApp</a>` : ""}` : "–"}</td>
+    <td class="hide-sm small">${l.website ? `<a href="${esc(l.website)}" target="_blank" rel="noopener">${esc(l.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").slice(0, 40))}</a>` : "–"}</td>
+    <td class="hide-sm">${l.rating != null ? `${l.rating.toFixed(1)} <span class="muted small">(${l.ratings})</span>` : "–"}</td>
+    <td class="hide-sm small muted">${esc(l.search)}</td>
+    <td class="small">${l.mapsUrl ? `<a href="${esc(l.mapsUrl)}" target="_blank" rel="noopener">Harita</a>` : ""} <button class="lnk" data-rm="${esc(l.id)}" title="Listeden çıkar">×</button></td></tr>`).join("") || `<tr><td colspan="6" class="muted">Henüz sonuç yok. Yukarıdan arama yapın.</td></tr>`;
+}
+$("#leads").onclick = (e) => { const id = e.target.dataset?.rm; if (id) { leads = leads.filter((l) => l.id !== id); saveLeads(); renderLeads(); } };
+$("#lFilter").oninput = renderLeads; $("#lPhoneOnly").onchange = renderLeads;
+$("#lSearch").onclick = async () => {
+  const sector = $("#lSector").value.trim(), il = $("#lIl").value, ilce = $("#lIlce").value.trim();
+  if (!sector) return ($("#lMsg").textContent = "Sektör yazın ya da listeden seçin.");
+  try { localStorage.setItem("pn.leadIl", il); } catch {}
+  const btn = $("#lSearch"); btn.disabled = true; $("#lMsg").style.color = ""; $("#lMsg").textContent = "Aranıyor…";
+  try {
+    const r = await api("/api/admin/places/search", { sector, il, ilce, max: Number($("#lMax").value), strict: $("#lStrict").checked });
+    const have = new Set(leads.map((l) => l.id)); let added = 0;
+    const tag = [sector, ilce, il].filter(Boolean).join(" / ");
+    for (const l of r.leads) if (!have.has(l.id)) { leads.push({ ...l, search: tag, foundAt: Date.now() }); added++; }
+    saveLeads(); renderLeads(); showUsage(r.usage);
+    $("#lMsg").style.color = "var(--ok)";
+    $("#lMsg").textContent = `"${r.query}": ${r.leads.length} sonuç, ${added} yeni firma listeye eklendi.${r.dropped ? ` ${r.dropped} sonuç başka yerde ya da kapalı olduğu için elendi.` : ""}${r.cached ? " (Son 24 saatteki aynı aramadan, ücretsiz.)" : ` ${r.requests} Google isteği.`}`;
+  } catch (e) { $("#lMsg").style.color = "var(--bad)"; $("#lMsg").textContent = e.message; }
+  finally { btn.disabled = false; }
+};
+$("#lCsv").onclick = () => {
+  const list = shownLeads(); if (!list.length) return alert("Listede firma yok.");
+  const cell = (v) => { const t = String(v ?? ""); return /[";\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const head = ["Firma", "Adres", "Telefon", "Uluslararası telefon", "WhatsApp", "Web", "Puan", "Yorum sayısı", "Tür", "Google Haritalar", "Arama", "Bulunma tarihi"];
+  const rows = list.map((l) => [l.name, l.address, l.phone, l.intlPhone, wa(l.phone), l.website, l.rating != null ? String(l.rating).replace(".", ",") : "", l.ratings, l.type, l.mapsUrl, l.search, l.foundAt ? new Date(l.foundAt).toLocaleDateString("tr-TR") : ""]);
+  // Türkçe Excel: noktalı virgül ayraç, UTF-8 BOM
+  const csv = "\ufeff" + [head, ...rows].map((r) => r.map(cell).join(";")).join("\r\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `planhane-musteri-listesi-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+};
+$("#lClear").onclick = () => { if (confirm("Liste temizlensin mi? (Önce CSV indirmek isteyebilirsiniz.)")) { leads = []; saveLeads(); renderLeads(); } };
 
 load().catch(() => {});
 </script>

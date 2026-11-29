@@ -16,6 +16,7 @@ import { ADMIN_COOKIE, ADMIN_SESSION_MS, adminSessions, checkAdminPassword, hash
 import { openSettings } from "./settings";
 import { mountOffice } from "./office";
 import { mountShare } from "./share";
+import { openPlaces, SECTORS, ILLER, PlacesError } from "./places";
 
 export interface CloudOptions {
   db: DB;
@@ -32,6 +33,8 @@ export interface CloudOptions {
   claudeClient?: (apiKey: string) => Anthropic;
   renderFetch?: typeof fetch;
   higgsfieldApi?: string;
+  /** Test için Google Places adresi */
+  placesApi?: string;
   /** Ofis dosyalarının klasörü (varsayılan: geçici klasör; üretimde DATA_DIR/office-files) */
   filesDir?: string;
 }
@@ -96,6 +99,7 @@ export function createCloudApp(o: CloudOptions) {
   };
   const settings = openSettings(db, (k) => (k in fallback ? fallback[k] ?? "" : process.env[k] ?? "").trim());
   setConfigSource((k) => settings.get(k));
+  const places = openPlaces(db, { key: () => settings.get("GOOGLE_PLACES_API_KEY"), fetch: o.renderFetch, api: o.placesApi });
   /** Son render, servis hesabı yüzünden (anahtar / bakiye) başarısız olduysa: yönetim panelinde gösterilir */
   let renderAlert: { at: number; message: string } | null = null;
   const conf = () => {
@@ -424,7 +428,7 @@ export function createCloudApp(o: CloudOptions) {
   // ---------- ayarlar (API anahtarları, ödeme bilgileri, deneme, planlar) ----------
   const settingsView = () => {
     const c = conf();
-    return { items: settings.view(), plans: plans(), trial: loadTrial(), model: c.model, hasClaude: Boolean(c.anthropicKey), hasHiggsfield: Boolean(c.higgsfield), renderAlert, adminUser: adminCreds()?.user ?? "", tokenLogin: Boolean(adminToken()) };
+    return { items: settings.view(), plans: plans(), trial: loadTrial(), model: c.model, hasClaude: Boolean(c.anthropicKey), hasHiggsfield: Boolean(c.higgsfield), hasPlaces: Boolean(settings.get("GOOGLE_PLACES_API_KEY")), renderAlert, adminUser: adminCreds()?.user ?? "", tokenLogin: Boolean(adminToken()) };
   };
   app.get("/api/admin/settings", admin, (_req, res) => { res.json(settingsView()); });
   app.post("/api/admin/settings", admin, (req, res) => {
@@ -472,9 +476,27 @@ export function createCloudApp(o: CloudOptions) {
         await testHiggsfield(keys, f, o.higgsfieldApi);
         if (!id) renderAlert = null;
         res.json({ ok: true, message: "Higgsfield anahtarı çalışıyor." });
+      } else if (b.kind === "places") {
+        await places.test(String(b.key ?? "").trim() || settings.get("GOOGLE_PLACES_API_KEY"));
+        res.json({ ok: true, message: "Google Places anahtarı çalışıyor." });
       } else res.status(400).json({ error: "Bilinmeyen deneme." });
     } catch (e) {
       res.status(400).json({ error: (e as Error).name === "TimeoutError" ? "Yanıt gelmedi (zaman aşımı)." : (e as Error).message });
+    }
+  });
+
+  // ---------- pazarlama: Google Places ile müşteri bulma ----------
+  app.get("/api/admin/places/meta", admin, (_req, res) => {
+    res.json({ sectors: SECTORS, iller: ILLER, hasKey: Boolean(settings.get("GOOGLE_PLACES_API_KEY")), ...places.usage() });
+  });
+  app.post("/api/admin/places/search", admin, async (req, res) => {
+    const b = req.body ?? {};
+    try {
+      const r = await places.search({ sector: String(b.sector ?? "").slice(0, 120), il: String(b.il ?? "").slice(0, 60), ilce: String(b.ilce ?? "").slice(0, 60), max: Number(b.max) || 60, strict: b.strict !== false });
+      res.json({ ...r, usage: places.usage() });
+    } catch (e) {
+      const msg = e instanceof PlacesError ? e.message : (e as Error).name === "TimeoutError" ? "Google yanıt vermedi (zaman aşımı)." : `Arama yapılamadı: ${(e as Error).message}`;
+      res.status(400).json({ error: msg });
     }
   });
 
