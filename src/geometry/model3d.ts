@@ -11,6 +11,21 @@ import { texturedMaterial, worldUV } from "./materials3d";
 import { legacyStairInfo, stairGeom } from "./stair";
 import { floorRects, openingFacing, slabCells, unionCells } from "./massing";
 import type { Rect } from "./layout";
+import { structurePlan } from "./structure";
+import { mepPlan } from "./mep";
+
+/** 3D katmanları: ayrık görünümde ve katman listesinde tek tek açılıp kapanır */
+export type LayerId = "tasiyici" | "doseme" | "duvar" | "mobilya" | "tesisat" | "cati" | "cevre";
+export const LAYERS: { id: LayerId; label: string; color: string; on: boolean }[] = [
+  { id: "cati", label: "Çatı", color: "#7b4a36", on: true },
+  { id: "duvar", label: "Duvar ve doğrama", color: "#d9cfbd", on: true },
+  { id: "tasiyici", label: "Taşıyıcı (kolon, kiriş)", color: "#8f9bab", on: false },
+  { id: "tesisat", label: "Tesisat (şaft, su, elektrik)", color: "#2f7fd8", on: false },
+  { id: "mobilya", label: "Mobilya", color: "#b08a63", on: true },
+  { id: "doseme", label: "Döşeme ve merdiven", color: "#bdb7ad", on: true },
+  { id: "cevre", label: "Arsa ve peyzaj", color: "#9bbf7a", on: true },
+];
+export const defaultLayers = (): Record<LayerId, boolean> => Object.fromEntries(LAYERS.map((l) => [l.id, l.on])) as Record<LayerId, boolean>;
 
 /** Hücreleri dış kenarlarında yarım duvar kalınlığı kadar genişletir (döşeme duvar dış yüzüne kadar). */
 function grow(cells: Rect[], e: number): Rect[] {
@@ -45,6 +60,10 @@ export interface ModelOptions {
   interiorStyle?: string;
   /** Gezintide tavan armatürleri (aydınlatma planı) */
   lights?: boolean;
+  /** Ayrık görünüm: katlar arasına eklenen boşluk (m); 0 / yok = bitişik */
+  explode?: number;
+  /** Katman görünürlüğü (verilmeyen katman varsayılan değerini alır) */
+  layers?: Partial<Record<LayerId, boolean>>;
 }
 
 const BASE = {
@@ -317,16 +336,24 @@ export function buildModel(L: BuildingLayout, opts: ModelOptions, site?: { width
     root.add(g);
   }
 
+  const layers = { ...defaultLayers(), ...(opts.layers ?? {}) };
+  const explode = Math.max(0, opts.explode ?? 0);
+  const floorGroups: THREE.Group[] = [];
   for (const f of visible) {
     const grp = new THREE.Group();
     grp.name = f.name;
-    const cut = opts.cutaway && f === topVisible;
+    grp.userData.floorLevel = f.level;
+    // ayrık görünümde "içini göster" bütün katlara uygulanır
+    const cut = opts.cutaway && (f === topVisible || explode > 0);
     addFloor(grp, L, f, cut, !!opts.furniture, !!(opts.realistic || opts.furniture), !!opts.lights && !cut);
+    if (layers.tasiyici) grp.add(structureMesh(L, f));
+    if (layers.tesisat) grp.add(mepMesh(L, f));
     root.add(grp);
+    floorGroups.push(grp);
   }
 
-  if (opts.realistic) addFacadeAccents(root, L, visible);
-  if (!opts.cutaway) addFacadeDetails(root, L, visible, isTopAll && opts.showRoof);
+  if (opts.realistic && !explode) addFacadeAccents(root, L, visible);
+  if (!opts.cutaway && !explode) addFacadeDetails(root, L, visible, isTopAll && opts.showRoof);
   if (site && siteLevels(L).sunken) root.add(sunkenSite(L, site, opts.entranceX, !!opts.realistic));
   if (site && opts.realistic) root.add(landscape(L, site, opts.entranceX, (opts.avoid ?? []).concat(opts.pool ? [{ x: opts.pool.x, y: opts.pool.y, w: opts.pool.w, d: opts.pool.h }] : [])));
   if (site && opts.pool) {
@@ -349,14 +376,117 @@ export function buildModel(L: BuildingLayout, opts: ModelOptions, site?: { width
   }
 
   // Çatı
-  if (opts.showRoof && isTopAll) root.add(buildRoof(L));
+  const topGroup = new THREE.Group();
+  topGroup.name = "Çatı ve tavan";
+  topGroup.userData.layer = "cati";
+  if (opts.showRoof && isTopAll) topGroup.add(buildRoof(L));
   else if (topVisible && !opts.cutaway) {
     // tavan döşemesi
     const top = topVisible.z + L.H;
-    if (L.massing) for (const c of grow(unionCells(floorRects(topVisible, L)), L.extWall / 2)) root.add(box(c.w, L.slab, c.h, mats.slab, c.x + c.w / 2, top - L.slab / 2, c.y + c.h / 2, "Tavan"));
-    else root.add(box(L.W + L.extWall, L.slab, L.D + L.extWall, mats.slab, L.W / 2, top - L.slab / 2, L.D / 2, "Tavan"));
+    if (L.massing) for (const c of grow(unionCells(floorRects(topVisible, L)), L.extWall / 2)) topGroup.add(box(c.w, L.slab, c.h, mats.slab, c.x + c.w / 2, top - L.slab / 2, c.y + c.h / 2, "Tavan"));
+    else topGroup.add(box(L.W + L.extWall, L.slab, L.D + L.extWall, mats.slab, L.W / 2, top - L.slab / 2, L.D / 2, "Tavan"));
   }
+  root.add(topGroup);
+  // Ayrık görünüm: her kat bir öncekinin üstüne "explode" kadar boşlukla kaldırılır
+  if (explode) {
+    floorGroups.forEach((g, i) => { g.position.y += i * explode; });
+    topGroup.position.y += floorGroups.length * explode;
+  }
+  applyLayers(root, layers);
   return root;
+}
+
+/** Her ağa katmanını yazar ve kapalı katmanları gizler. Kat grubundaki etiketsiz ağlar malzemeye göre sınıflanır. */
+function applyLayers(root: THREE.Group, layers: Record<LayerId, boolean>) {
+  const walk = (o: THREE.Object3D, inherited: LayerId | null, inFloor: boolean) => {
+    let layer = (o.userData.layer as LayerId | undefined) ?? inherited;
+    if (o.name === "Mobilya" || o.name === "Aydınlatma") layer = "mobilya";
+    const floor = inFloor || o.userData.floorLevel != null;
+    if (!layer && (o as THREE.Mesh).isMesh) {
+      const m = o as THREE.Mesh;
+      if (!floor) layer = "cevre";
+      else if (m.material === mats.slab || m.material === mats.stair || m.material === REAL_SLAB || m.geometry instanceof THREE.PlaneGeometry) layer = "doseme";
+      else layer = "duvar";
+    }
+    if (layer) {
+      o.userData.layer = layer;
+      if (!layers[layer]) { o.visible = false; return; }
+    }
+    for (const c of o.children) walk(c, layer, floor);
+  };
+  // kat grupları dışındaki gruplar (arsa, peyzaj, havuz, cephe ayrıntıları) çevre / duvar sayılır
+  for (const c of root.children) {
+    if (c.userData.floorLevel != null || c.userData.layer) walk(c, null, c.userData.floorLevel != null);
+    else if (c.name === "Cephe vurguları" || c.name === "Cephe ayrıntıları") walk(c, "duvar", false);
+    else walk(c, "cevre", false);
+  }
+}
+
+const STRUCT_MAT = new THREE.MeshStandardMaterial({ color: 0x8f9bab, roughness: 0.7 });
+/** Taşıyıcı sistem ön önerisi: kolonlar ve tavan kirişleri (yalnızca o katın oturumunda kalanlar) */
+function structureMesh(L: BuildingLayout, f: FloorLayout): THREE.Group {
+  const g = new THREE.Group();
+  g.name = "Taşıyıcı";
+  g.userData.layer = "tasiyici";
+  const st = structurePlan(L);
+  const rects = floorRects(f, L);
+  const inside = (x: number, y: number) => rects.some((r) => x > r.x - 0.05 && x < r.x + r.w + 0.05 && y > r.y - 0.05 && y < r.y + r.h + 0.05);
+  const ch = L.H - L.slab;
+  for (const c of st.columns) {
+    if (!inside(c.x, c.y)) continue;
+    const horiz = c.x < 0.01 || c.x > L.W - 0.01 ? true : !(c.y < 0.01 || c.y > L.D - 0.01);
+    const wx = (horiz ? c.d : c.w) / 100, wz = (horiz ? c.w : c.d) / 100;
+    g.add(box(wx, ch, wz, STRUCT_MAT, c.x, f.z + ch / 2, c.y, `Kolon ${c.ax}${c.ay}`));
+  }
+  const bh = st.beam.h / 100, bw = st.beam.w / 100, top = f.z + ch;
+  for (const b of st.beams) {
+    const mx = b.orient === "h" ? (b.a + b.b) / 2 : b.line, my = b.orient === "h" ? b.line : (b.a + b.b) / 2;
+    if (!inside(mx, my)) continue;
+    const len = b.b - b.a;
+    g.add(b.orient === "h" ? box(len, bh, bw, STRUCT_MAT, mx, top - bh / 2, my, "Kiriş") : box(bw, bh, len, STRUCT_MAT, mx, top - bh / 2, my, "Kiriş"));
+  }
+  return g;
+}
+
+const MEP_MATS = {
+  atik: new THREE.MeshStandardMaterial({ color: 0x8d5b3a, roughness: 0.6 }),
+  temiz: new THREE.MeshStandardMaterial({ color: 0x2f7fd8, roughness: 0.5 }),
+  shaft: new THREE.MeshStandardMaterial({ color: 0x9aa7b4, roughness: 0.8, transparent: true, opacity: 0.45 }),
+  pano: new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5 }),
+  kombi: new THREE.MeshStandardMaterial({ color: 0xf4f4f2, roughness: 0.4 }),
+};
+/** Tesisat şeması: şaftlar ve içindeki düşey kolonlar, döşemedeki pis su ve temiz su hatları, pano ve kombi */
+function mepMesh(L: BuildingLayout, f: FloorLayout): THREE.Group {
+  const g = new THREE.Group();
+  g.name = "Tesisat";
+  g.userData.layer = "tesisat";
+  const mp = mepPlan(L);
+  const ch = L.H - L.slab;
+  for (const s of mp.shafts) {
+    if (!s.levels.includes(f.level)) continue;
+    const r = s.rect, cx = r.x + r.w / 2, cz = r.y + r.h / 2;
+    g.add(box(r.w, ch, r.h, MEP_MATS.shaft, cx, f.z + ch / 2, cz, s.label));
+    g.add(box(0.11, L.H, 0.11, MEP_MATS.atik, cx - 0.08, f.z - L.slab + L.H / 2, cz, "Pis su kolonu"));
+    g.add(box(0.04, L.H, 0.04, MEP_MATS.temiz, cx + 0.1, f.z - L.slab + L.H / 2, cz + 0.08, "Temiz su kolonu"));
+  }
+  for (const p of mp.pipes) {
+    if (p.level !== f.level) continue;
+    const d = p.kind === "atik" ? Math.max(0.05, p.dia / 1000) : 0.03;
+    const y = f.z + (p.kind === "atik" ? 0.04 : 0.3);
+    const mat = MEP_MATS[p.kind];
+    for (let i = 1; i < p.pts.length; i++) {
+      const [x0, z0] = p.pts[i - 1], [x1, z1] = p.pts[i];
+      const len = Math.abs(x1 - x0) + Math.abs(z1 - z0);
+      if (len < 0.01) continue;
+      g.add(Math.abs(x1 - x0) > Math.abs(z1 - z0) ? box(len + d, d, d, mat, (x0 + x1) / 2, y, z0) : box(d, d, len + d, mat, x0, y, (z0 + z1) / 2));
+    }
+  }
+  for (const pt of mp.points) {
+    if (pt.level !== f.level) continue;
+    if (pt.kind === "pano") g.add(box(0.4, 0.6, 0.12, MEP_MATS.pano, pt.x, f.z + 1.6, pt.y, pt.label));
+    else g.add(box(0.45, 0.75, 0.35, MEP_MATS.kombi, pt.x, f.z + 1.55, pt.y, pt.label));
+  }
+  return g;
 }
 
 function addFloor(grp: THREE.Group, L: BuildingLayout, f: FloorLayout, cut: boolean, furnish = false, texturedFloors = false, lights = false) {

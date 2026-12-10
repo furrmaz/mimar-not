@@ -8,7 +8,9 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import type { BuildingLayout } from "../geometry/layout";
-import { buildModel, type ModelOptions } from "../geometry/model3d";
+import { LAYERS, buildModel, defaultLayers, type LayerId, type ModelOptions } from "../geometry/model3d";
+import { ModelSummary } from "./ModelSummary";
+import type { AuditResult } from "../geometry/audit";
 import type { Program } from "../shared/schema";
 import { sitePool, zoningCheck } from "../geometry/zoning";
 import { saveOutput } from "../store";
@@ -22,7 +24,7 @@ import { freeNear, walkObstacles, walkSpawn, walkBlocked, type WalkWorld } from 
 
 type Mode = "dis" | "duzen" | "gezi";
 
-export function ThreeView({ layout, program, refImages = [], onSettings, viewer = false, onChange }: { layout: BuildingLayout; program: Program; refImages?: string[]; onSettings?: () => void; /** Müşteri görünümü: render ve dışa aktarma düğmeleri gizlenir */ viewer?: boolean; /** İç mekân düzenlemesini projeye yazar (yoksa düzenleme kapalı) */ onChange?: (p: Program) => void }) {
+export function ThreeView({ layout, program, refImages = [], onSettings, viewer = false, onChange, audit }: { layout: BuildingLayout; program: Program; /** Proje denetimi (verilmezse özet kartı kendisi hesaplar) */ audit?: AuditResult | null; refImages?: string[]; onSettings?: () => void; /** Müşteri görünümü: render ve dışa aktarma düğmeleri gizlenir */ viewer?: boolean; /** İç mekân düzenlemesini projeye yazar (yoksa düzenleme kapalı) */ onChange?: (p: Program) => void }) {
   const [rendering, setRendering] = useState(false);
   /** dis: dış görünüm (yörünge), duzen: iç mekân düzenleme (seçili kat, kesik), gezi: birinci şahıs gezinti */
   const [mode, setMode] = useState<Mode>("dis");
@@ -39,14 +41,22 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
   /** Gezinti durumu (her karede okunur) */
   const walk = useRef({ x: 0, z: 0, yaw: 0, pitch: 0, keys: new Set<string>(), joy: { x: 0, y: 0 }, last: 0, world: null as WalkWorld | null, floorZ: 0 });
   /** Olay dinleyicilerinin okuduğu güncel durum */
-  const live = useRef({ mode, level, items, sel, lastClick: null as { x: number; y: number } | null, commit: (_: Furniture[]) => {}, select: (_: string | null) => {} });
+  const live = useRef({ mode, level, items, sel, lastClick: null as { x: number; y: number } | null, commit: (_: Furniture[]) => {}, select: (_: string | null) => {}, step: (_: number) => {} });
   const host = useRef<HTMLDivElement>(null);
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; model: THREE.Group | null;
     composer: EffectComposer; gtao: GTAOPass; sky: Sky; sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; envReal: THREE.Texture; real: boolean;
-    fill: THREE.AmbientLight; marker: THREE.BoxHelper | null;
+    fill: THREE.AmbientLight; marker: THREE.BoxHelper | null; rig: THREE.Group;
   } | null>(null);
   const [opts, setOpts] = useState<ModelOptions>({ showRoof: true, maxLevel: null, cutaway: false, realistic: true });
+  /** Ayrık görünüm (katlar havada ayrılır) ve katman görünürlüğü */
+  const [exploded, setExploded] = useState(false);
+  const [layers, setLayers] = useState<Record<LayerId, boolean>>(defaultLayers);
+  const [summary, setSummary] = useState(true);
+  /** Sanal gerçeklik: tarayıcı immersive-vr destekliyor mu (null = bilinmiyor), oturum açık mı */
+  const [xrOk, setXrOk] = useState<boolean | null>(null);
+  const [inXr, setInXr] = useState(false);
+  const explodeGap = Math.max(2.4, layout.H * 0.9);
   /** Güneş çalışması: ay ve saate göre gölge (kapalıyken sabit sunum ışığı) */
   const [sun, setSun] = useState<{ on: boolean; facing: Facing; month: number; hour: number }>(() => ({ on: false, facing: facingFromText(program.site?.orientation), month: 6, hour: 13 }));
 
@@ -59,9 +69,16 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     el.appendChild(renderer.domElement);
+    // WebXR (Meta Quest vb.): "VR'da gez" ile kamera bir taşıyıcıya (rig) bağlanır, gözlük başı onun içinde hareket eder
+    renderer.xr.enabled = true;
+    renderer.xr.setReferenceSpaceType("local-floor");
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xeef2f5);
     const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 2000);
+    const rig = new THREE.Group();
+    rig.name = "xr-rig";
+    rig.add(camera);
+    scene.add(rig);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.maxPolarAngle = Math.PI / 2.05;
@@ -108,7 +125,7 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     // iç mekân dolgu ışığı (gezinti ve düzenlemede açılır)
     const fill = new THREE.AmbientLight(0xfff4e6, 0);
     scene.add(fill);
-    ctx.current = { renderer, scene, camera, controls, model: null, composer, gtao, sky, sun, hemi, envReal, real: false, fill, marker: null };
+    ctx.current = { renderer, scene, camera, controls, model: null, composer, gtao, sky, sun, hemi, envReal, real: false, fill, marker: null, rig };
     (window as unknown as { __mn3d?: unknown }).__mn3d = ctx.current; // test ve hata ayıklama için
     (window as unknown as { __mnwalk?: unknown }).__mnwalk = walk.current;
 
@@ -221,9 +238,50 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     const ro = new ResizeObserver(resize);
     ro.observe(el);
     resize();
-    let raf = 0;
+    const xrState = { turned: false, btn: false, head: new THREE.Vector3() };
+    /** VR'da yürüme: sol çubuk yürür (bakılan yöne), sağ çubuk 30° döndürür, A / X alt kat, B / Y üst kat */
+    const xrStep = (dt: number) => {
+      const w = walk.current;
+      const session = renderer.xr.getSession();
+      let mx = 0, my = 0, tx = 0, up = false, dn = false;
+      for (const src of session?.inputSources ?? []) {
+        const gp = src.gamepad;
+        if (!gp) continue;
+        const x = gp.axes[2] ?? gp.axes[0] ?? 0, y = gp.axes[3] ?? gp.axes[1] ?? 0;
+        if (src.handedness === "right") tx = x; else { mx = x; my = y; }
+        if (gp.buttons[4]?.pressed) dn = true;
+        if (gp.buttons[5]?.pressed) up = true;
+      }
+      if (Math.abs(tx) > 0.7 && !xrState.turned) { w.yaw -= Math.sign(tx) * (Math.PI / 6); xrState.turned = true; }
+      else if (Math.abs(tx) < 0.3) xrState.turned = false;
+      if ((up || dn) && !xrState.btn) live.current.step(up ? 1 : -1);
+      xrState.btn = up || dn;
+      const dead = (v: number) => (Math.abs(v) < 0.15 ? 0 : v);
+      const fwd = -dead(my), str = dead(mx);
+      if (w.world && (fwd || str)) {
+        renderer.xr.getCamera().getWorldDirection(xrState.head);
+        const yaw = Math.atan2(-xrState.head.x, -xrState.head.z);
+        const sp = 1.4 * dt;
+        const dx = (-Math.sin(yaw) * fwd + Math.cos(yaw) * str) * sp;
+        const dz = (-Math.cos(yaw) * fwd - Math.sin(yaw) * str) * sp;
+        const stuck = walkBlocked(w.world, w.x, w.z);
+        const ok = (x: number, z: number) => stuck || !walkBlocked(w.world!, x, z);
+        if (ok(w.x + dx, w.z + dz)) { w.x += dx; w.z += dz; }
+        else if (ok(w.x + dx, w.z)) w.x += dx;
+        else if (ok(w.x, w.z + dz)) w.z += dz;
+      }
+      rig.position.set(w.x, w.floorZ, w.z);
+      rig.rotation.set(0, w.yaw, 0);
+    };
     const loop = (t: number) => {
       const w = walk.current;
+      if (renderer.xr.isPresenting) {
+        const dt = Math.min(0.1, w.last ? (t - w.last) / 1000 : 0);
+        w.last = t;
+        xrStep(dt);
+        renderer.render(scene, camera);
+        return;
+      }
       if (live.current.mode === "gezi" && w.world) {
         const dt = Math.min(0.1, w.last ? (t - w.last) / 1000 : 0);
         w.last = t;
@@ -253,11 +311,32 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
       }
       if (ctx.current?.real) composer.render();
       else renderer.render(scene, camera);
-      raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
+    renderer.setAnimationLoop(loop);
+    const onXrStart = () => {
+      // gözlükte gölge haritası bir kez çizilir (performans), ekran efektleri kapalı
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = true;
+      walk.current.last = 0;
+      setInXr(true);
+    };
+    const onXrEnd = () => {
+      renderer.shadowMap.autoUpdate = true;
+      rig.position.set(0, 0, 0);
+      rig.rotation.set(0, 0, 0);
+      walk.current.last = 0;
+      setInXr(false);
+    };
+    renderer.xr.addEventListener("sessionstart", onXrStart);
+    renderer.xr.addEventListener("sessionend", onXrEnd);
+    const xr = (navigator as Navigator & { xr?: { isSessionSupported: (m: string) => Promise<boolean> } }).xr;
+    if (xr) xr.isSessionSupported("immersive-vr").then((v) => setXrOk(v), () => setXrOk(false));
+    else setXrOk(false);
     return () => {
-      cancelAnimationFrame(raf);
+      renderer.setAnimationLoop(null);
+      renderer.xr.removeEventListener("sessionstart", onXrStart);
+      renderer.xr.removeEventListener("sessionend", onXrEnd);
+      void renderer.xr.getSession()?.end().catch(() => {});
       cv.removeEventListener("pointerdown", onDown, { capture: true });
       cv.removeEventListener("pointermove", onMove);
       cv.removeEventListener("pointerup", onUp);
@@ -292,6 +371,10 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
   live.current.sel = sel;
   live.current.commit = (next) => commit(level, next);
   live.current.select = setSel;
+  live.current.step = (d: number) => {
+    const i = layout.floors.findIndex((f) => f.level === level) + d;
+    if (i >= 0 && i < layout.floors.length) setLevel(layout.floors[i].level);
+  };
 
   // Gezinti dünyası (kat ya da mobilya değişince)
   useEffect(() => {
@@ -326,7 +409,7 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
   }, [mode, level]);
 
   // Kamerayı binaya göre yerleştir (yerleşim değişince)
-  useEffect(() => { if (mode === "dis") placeOrbit(); }, [layout.W, layout.D, layout.totalHeight, program.blockIndex, program.blocks?.length]);
+  useEffect(() => { if (mode === "dis") placeOrbit(); }, [layout.W, layout.D, layout.totalHeight, program.blockIndex, program.blocks?.length, exploded]);
   function placeOrbit() {
     const c = ctx.current;
     if (!c) return;
@@ -337,8 +420,8 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
       y0 = Math.min(...z.blocks.map((b) => b.y)) - z.building.y; y1 = Math.max(...z.blocks.map((b) => b.y + b.L.D)) - z.building.y;
     }
     const W = x1 - x0, D = y1 - y0;
-    const H = layout.totalHeight + layout.roofHeight;
-    const r = Math.max(W, D, H) * (z?.blocks ? 1.05 : 1.35);
+    const H = layout.totalHeight + layout.roofHeight + (exploded ? layout.floors.length * explodeGap : 0);
+    const r = Math.max(W, D, H) * (z?.blocks ? 1.05 : 1.35) * (exploded ? 1.2 : 1);
     c.camera.position.set(x0 + W / 2 + r * 0.75, H * 0.9 + r * 0.45, y0 - r * 0.85);
     c.controls.target.set(x0 + W / 2, H * 0.35, y0 + D / 2);
   }
@@ -347,7 +430,7 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
   const eff: ModelOptions =
     mode === "duzen" ? { ...opts, maxLevel: level, cutaway: true, showRoof: false, interiorStyle: styleId }
     : mode === "gezi" ? { ...opts, maxLevel: null, cutaway: false, showRoof: true, furniture: true, interiorStyle: styleId, lights: true }
-    : { ...opts, interiorStyle: styleId };
+    : { ...opts, interiorStyle: styleId, layers, explode: exploded ? explodeGap : 0 };
 
   // Modeli yeniden kur
   useEffect(() => {
@@ -396,7 +479,7 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     // iç mekânda dolgu ışığı: gölgedeki odalar kararmasın
     c.fill.intensity = mode === "gezi" ? (real ? 1.6 : 0.7) : mode === "duzen" ? (real ? 0.6 : 0.3) : 0;
     if (mode === "gezi") c.hemi.intensity = real ? 0.5 : 1.3;
-  }, [layout, opts, program, sun, mode, level]);
+  }, [layout, opts, program, sun, mode, level, exploded, layers]);
 
   // Seçili mobilyanın çerçevesi
   useEffect(() => {
@@ -452,6 +535,24 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     if (!r || !w.world) return;
     const p = freeNear(w.world, r.rect.x + r.rect.w / 2, r.rect.y + r.rect.h / 2);
     if (p) { w.x = p.x; w.z = p.y; }
+  };
+
+  /** "VR'da gez": gezinti moduna geçer ve gözlükte sürükleyici oturum açar (kullanıcı tıklamasıyla çağrılmalı) */
+  const enterVR = async () => {
+    const c = ctx.current;
+    const xr = (navigator as Navigator & { xr?: { requestSession: (m: string, o: object) => Promise<XRSession> } }).xr;
+    if (!c || !xr || !xrOk) {
+      alert("Bu cihazda sanal gerçeklik desteklenmiyor.\n\nProjeyi gözlükle gezmek için Meta Quest gözlüğün kendi tarayıcısında bu sayfayı (ya da müşteri paylaşım linkini) açın ve 3D Model sekmesinde \"VR'da gez\" düğmesine basın.");
+      return;
+    }
+    if (c.renderer.xr.isPresenting) { await c.renderer.xr.getSession()?.end(); return; }
+    setMode("gezi");
+    try {
+      const session = await xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "bounded-floor"] });
+      await c.renderer.xr.setSession(session);
+    } catch (err) {
+      alert("VR oturumu açılamadı: " + String(err));
+    }
   };
 
   const exportGLB = () => {
@@ -630,6 +731,25 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
             ))}
           </select>
         </label>
+        <label className="check" title="Katları havada ayırır: taşıyıcı, tesisat, döşeme ve mobilya birlikte görünür">
+          <input type="checkbox" checked={exploded} onChange={(e) => {
+            const on = e.target.checked;
+            setExploded(on);
+            if (on) { setOpts({ ...opts, cutaway: true, showRoof: true }); setLayers({ ...layers, tasiyici: true, tesisat: true }); }
+            else { setOpts({ ...opts, cutaway: false }); setLayers({ ...layers, tasiyici: false, tesisat: false }); }
+          }} /> Ayrık görünüm
+        </label>
+        <details className="layers-pop">
+          <summary>Katmanlar</summary>
+          <div className="layers-list">
+            {LAYERS.map((l) => (
+              <label key={l.id} className="check">
+                <input type="checkbox" checked={layers[l.id]} onChange={(e) => setLayers({ ...layers, [l.id]: e.target.checked })} />
+                <i style={{ background: l.color }} /> {l.label}
+              </label>
+            ))}
+          </div>
+        </details>
         <label className="check" title="Dokulu malzeme, gökyüzü, gölge ve peyzaj">
           <input type="checkbox" checked={!!opts.realistic} onChange={(e) => setOpts({ ...opts, realistic: e.target.checked })} /> Gerçekçi görünüm
         </label>
@@ -662,6 +782,10 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
         )}
         </>}
         <span className="spacer" />
+        {mode === "dis" && !summary && <button className="btn ghost small" onClick={() => setSummary(true)}>Proje özeti</button>}
+        <button className={`btn ${inXr ? "primary" : "ghost"}`} onClick={() => void enterVR()} title={xrOk ? "Sanal gerçeklik gözlüğüyle (Meta Quest) projenin içinde gez" : "Meta Quest gözlüğün tarayıcısında açıldığında çalışır"}>
+          {inXr ? "VR'dan çık" : "🥽 VR'da gez"}
+        </button>
 {!viewer && <>
         <button className="btn primary" onClick={() => { if (!opts.realistic) setOpts({ ...opts, realistic: true }); setTimeout(() => setRendering(true), 50); }} title="Bu açıdan Higgsfield ile fotoğraf gerçekliğinde görsel">✦ Gerçekçi render</button>
         <button className="btn ghost" onClick={exportPNG}>PNG</button>
@@ -670,10 +794,13 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
       </div>
       <div className="three-stage">
         <div ref={host} className="three-host" />
+        {mode === "dis" && summary && <ModelSummary layout={layout} program={program} audit={audit} showCost={!viewer} onClose={() => setSummary(false)} />}
+        {inXr && <div className="xr-note">Gözlükte: sol çubuk yürü · sağ çubuk dön · A / X alt kat · B / Y üst kat</div>}
         {mode === "duzen" && panel && <InteriorPanel floor={floor} items={items} onPick={(id) => id && setSel(id)} onClose={() => setPanel(false)} />}
       </div>
       <div className="hint">
-        {mode === "gezi" ? "Yürü: W A S D / ok tuşları (Shift: hızlı) · Bak: sürükle · Dokunmatik: sol alttaki çubukla yürü, ekranı sürükleyerek bak"
+        {exploded && mode === "dis" ? "Ayrık görünüm: katlar havada ayrıldı · Katmanlar menüsünden taşıyıcı, tesisat, duvar, mobilyayı aç / kapat"
+          : mode === "gezi" ? "Yürü: W A S D / ok tuşları (Shift: hızlı) · Bak: sürükle · Dokunmatik: sol alttaki çubukla yürü, ekranı sürükleyerek bak"
           : mode === "duzen" ? "Mobilyayı sürükle: taşı · R: döndür · Delete: sil · Boş yere dokunup Ekle: o noktaya koyar · Boş alanı sürükle: döndür"
           : "Sürükle: döndür · Tekerlek/iki parmak: yakınlaş · Sağ tık/iki parmak sürükle: kaydır"}
       </div>

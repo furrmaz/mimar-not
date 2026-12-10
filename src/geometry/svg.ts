@@ -1,4 +1,5 @@
 // Plan, kesit, cephe ve vaziyet planı için SVG üreticileri (saf fonksiyonlar → SVG metni).
+import { mepPlan } from "./mep";
 import type { BuildingLayout, FloorLayout, Opening, Rect } from "./layout";
 import { ZONE_COLORS, near, siteLevels } from "./layout";
 import type { Program } from "../shared/schema";
@@ -107,7 +108,9 @@ export function planFrame(L: BuildingLayout, floor: FloorLayout) {
   return { M, S, Wm, Dm, titleH, outDepth, outFront, X, Y, invX, invY, width: Wm * S, height: Dm * S + titleH };
 }
 
-export function planSVG(L: BuildingLayout, floor: FloorLayout, program: Program, opts: { flag?: Set<string>; thumb?: boolean } = {}): string {
+export interface PlanMark { x: number; y: number; r: number; color?: string; active?: boolean }
+
+export function planSVG(L: BuildingLayout, floor: FloorLayout, program: Program, opts: { flag?: Set<string>; thumb?: boolean; mep?: boolean; marks?: PlanMark[] } = {}): string {
   const { Wm, Dm, titleH, X, Y, outDepth, outFront } = planFrame(L, floor);
   const Y0 = Y(-outFront); // ön çıkmaların altı
   const parts: string[] = [];
@@ -171,6 +174,15 @@ export function planSVG(L: BuildingLayout, floor: FloorLayout, program: Program,
     parts.push(`<rect x="${X(r.rect.x + i)}" y="${Y(r.rect.y + r.rect.h - i)}" width="${(r.rect.w - 2 * i) * S}" height="${(r.rect.h - 2 * i) * S}" fill="none" stroke="#c0392b" stroke-width="1.6" stroke-dasharray="7 4"/>`);
     const tx = X(r.rect.x + r.rect.w - 0.35), ty = Y(r.rect.y + r.rect.h - 0.35);
     parts.push(`<circle cx="${tx}" cy="${ty}" r="8" fill="#c0392b"/>` + text(tx, ty + 4, "!", 11, { fill: "#fff", weight: 700 }));
+  }
+
+  // Tesisat şeması (avan): şaft, pis su / temiz su hatları, pano, kombi
+  if (opts.mep) parts.push(mepPlanSVG(L, floor, X, Y));
+
+  // Denetim işaretleri
+  for (const m of opts.marks ?? []) {
+    const c = m.color ?? "#c0392b";
+    parts.push(`<circle cx="${X(m.x).toFixed(1)}" cy="${Y(m.y).toFixed(1)}" r="${(m.r * S).toFixed(1)}" fill="${m.active ? c + "22" : "none"}" stroke="${c}" stroke-width="${m.active ? 3 : 1.6}"${m.active ? "" : ' stroke-dasharray="5 3"'}/>`);
   }
 
   // Oda etiketleri
@@ -809,4 +821,31 @@ export function sitePlanSVG(L: BuildingLayout, program: Program): string {
   const nx = X(sw) + 50, ny = Y(sd) + 20;
   p.push(`<polygon points="${nx},${ny} ${nx - 8},${ny + 26} ${nx},${ny + 20} ${nx + 8},${ny + 26}" fill="${INK}"/>${text(nx, ny - 4, "K", 11, { weight: 700 })}`);
   return svgDoc(Math.max(sw * sc + 2 * M + 80, 760), sd * sc + 2 * M + titleH + 30, p.join(""), { title: "Vaziyet planı", no: "A-001", scale: `1/${Math.round((100 * 50) / sc / 50) * 50}` });
+}
+
+/** Tesisat şemasının plan çizimi */
+function mepPlanSVG(L: BuildingLayout, floor: FloorLayout, X: (x: number) => number, Y: (y: number) => number): string {
+  const mp = mepPlan(L);
+  const out: string[] = [];
+  for (const p of mp.pipes) {
+    if (p.level !== floor.level) continue;
+    const d = p.pts.map(([x, y], i) => `${i ? "L" : "M"}${X(x).toFixed(1)} ${Y(y).toFixed(1)}`).join(" ");
+    out.push(p.kind === "atik"
+      ? `<path d="${d}" fill="none" stroke="#8d5b3a" stroke-width="${p.dia >= 100 ? 2.6 : 1.8}" stroke-dasharray="7 3"/>`
+      : `<path d="${d}" fill="none" stroke="#2f7fd8" stroke-width="1.4"/>`);
+  }
+  for (const s of mp.shafts) {
+    if (!s.levels.includes(floor.level)) continue;
+    const r = s.rect;
+    out.push(`<rect x="${X(r.x)}" y="${Y(r.y + r.h)}" width="${r.w * S}" height="${r.h * S}" fill="#dfe6ee" stroke="#2c3e50" stroke-width="1.2"/>`);
+    out.push(`<path d="M${X(r.x)} ${Y(r.y)} L${X(r.x + r.w)} ${Y(r.y + r.h)} M${X(r.x)} ${Y(r.y + r.h)} L${X(r.x + r.w)} ${Y(r.y)}" stroke="#2c3e50" stroke-width="0.6"/>`);
+    out.push(text(X(r.x + r.w / 2), Y(r.y + r.h) - 3, s.id, 8, { weight: 700, fill: "#2c3e50", halo: "#ffffff" }));
+  }
+  for (const pt of mp.points) {
+    if (pt.level !== floor.level) continue;
+    const x = X(pt.x), y = Y(pt.y);
+    if (pt.kind === "pano") out.push(`<rect x="${(x - 6).toFixed(1)}" y="${(y - 4).toFixed(1)}" width="12" height="8" fill="#f59e0b" stroke="#7c4a03" stroke-width="0.8"/>` + text(x, y - 7, pt.label, 8, { fill: "#7c4a03", halo: "#ffffff" }));
+    else out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="6" fill="#ffffff" stroke="#c0392b" stroke-width="1.2"/>` + text(x, y + 3, "K", 8, { fill: "#c0392b", weight: 700 }) + text(x, y - 9, pt.label, 8, { fill: "#c0392b", halo: "#ffffff" }));
+  }
+  return `<g class="mep">${out.join("")}</g>`;
 }
