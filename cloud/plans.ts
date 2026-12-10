@@ -15,9 +15,9 @@ export interface Plan {
 }
 
 export const DEFAULT_PLANS: Plan[] = [
-  { id: "baslangic", label: "Başlangıç", priceTry: 1490, generate: 25, render: 10, features: ["Ayda 25 proje üretimi / düzeltme", "Ayda 10 gerçekçi render", "Tüm çizimler, DXF, IFC, PDF", "Windows, Android ve web"] },
-  { id: "profesyonel", label: "Profesyonel", priceTry: 2490, generate: 80, render: 40, highlight: true, features: ["Ayda 80 proje üretimi / düzeltme", "Ayda 40 gerçekçi render", "Çok bloklu site projeleri", "Öncelikli destek"] },
-  { id: "ofis", label: "Ofis", priceTry: 3990, generate: 250, render: 120, features: ["Ayda 250 proje üretimi / düzeltme", "Ayda 120 gerçekçi render", "Aynı hesapla birden çok cihaz", "Telefonla destek"] },
+  { id: "baslangic", label: "Başlangıç", priceTry: 3500, generate: 25, render: 10, features: ["Ayda 25 proje üretimi / düzeltme", "Ayda 10 gerçekçi render", "Tüm çizimler, DXF, IFC, PDF", "Windows, Android ve web"] },
+  { id: "profesyonel", label: "Profesyonel", priceTry: 7500, generate: 80, render: 40, highlight: true, features: ["Ayda 80 proje üretimi / düzeltme", "Ayda 40 gerçekçi render", "Çok bloklu site projeleri", "Öncelikli destek"] },
+  { id: "ofis", label: "Ofis", priceTry: 12000, generate: 250, render: 120, features: ["Ayda 250 proje üretimi / düzeltme", "Ayda 120 gerçekçi render", "Aynı hesapla birden çok cihaz", "Telefonla destek"] },
 ];
 
 export const TRIAL = { days: 7, generate: 3, render: 2 };

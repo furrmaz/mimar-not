@@ -98,9 +98,9 @@ Varsayılan planlar:
 
 | Plan | Fiyat / ay | Üretim | Render |
 |---|---|---|---|
-| Başlangıç | 1.490 TL | 25 | 10 |
-| Profesyonel | 2.490 TL | 80 | 40 |
-| Ofis | 3.990 TL | 250 | 120 |
+| Başlangıç | 3.500 TL | 25 | 10 |
+| Profesyonel | 7.500 TL | 80 | 40 |
+| Ofis | 12.000 TL | 250 | 120 |
 
 Tahmini maliyet: bir üretim (Claude Opus 5.5; 4 $ / 20 $ milyon token) ortalama **0,3-0,6 $**, bir render **0,03-0,04 $**. Profesyonel planı sonuna kadar kullanan bir kullanıcının en kötü durumdaki maliyeti yaklaşık 80 × 0,5 $ + 40 × 0,04 $ ≈ 42 $ (≈ 1.700 TL); çoğu kullanıcı hakkının tamamını kullanmaz. Gerçek ortalama yönetim panelinde görünür.
 
