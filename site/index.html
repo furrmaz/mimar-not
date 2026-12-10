@@ -19,7 +19,7 @@
 <link rel="preload" href="img/hero.jpg" as="image" />
 <link rel="stylesheet" href="site.css" />
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Planhane","applicationCategory":"DesignApplication","operatingSystem":"Windows, Android, Web","inLanguage":"tr","url":"https://planhane.com.tr/","description":"Mimarlar için görüşme notlarından kat planı, kesit, cephe, 3D model, render ve AutoCAD DXF üreten yapay zekâ destekli ön tasarım uygulaması.","offers":{"@type":"AggregateOffer","priceCurrency":"TRY","lowPrice":"1490","highPrice":"3990","offerCount":"3"}}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Planhane","applicationCategory":"DesignApplication","operatingSystem":"Windows, Android, Web","inLanguage":"tr","url":"https://planhane.com.tr/","description":"Mimarlar için görüşme notlarından kat planı, kesit, cephe, 3D model, render ve AutoCAD DXF üreten yapay zekâ destekli ön tasarım uygulaması.","offers":{"@type":"AggregateOffer","priceCurrency":"TRY","lowPrice":"3500","highPrice":"12000","offerCount":"3"}}
 </script>
 </head>
 <body class="home">
@@ -215,9 +215,9 @@
 <script>
 (async () => {
   const fallback = { plans: [
-    { id: "baslangic", label: "Başlangıç", priceTry: 1490, features: ["Ayda 25 proje üretimi / düzeltme", "Ayda 10 gerçekçi render", "Tüm çizimler, DXF, IFC, PDF", "Windows, Android ve web"] },
-    { id: "profesyonel", label: "Profesyonel", priceTry: 2490, highlight: true, features: ["Ayda 80 proje üretimi / düzeltme", "Ayda 40 gerçekçi render", "Çok bloklu site projeleri", "Öncelikli destek"] },
-    { id: "ofis", label: "Ofis", priceTry: 3990, features: ["Ayda 250 proje üretimi / düzeltme", "Ayda 120 gerçekçi render", "Aynı hesapla birden çok cihaz", "Telefonla destek"] },
+    { id: "baslangic", label: "Başlangıç", priceTry: 3500, features: ["Ayda 25 proje üretimi / düzeltme", "Ayda 10 gerçekçi render", "Tüm çizimler, DXF, IFC, PDF", "Windows, Android ve web"] },
+    { id: "profesyonel", label: "Profesyonel", priceTry: 7500, highlight: true, features: ["Ayda 80 proje üretimi / düzeltme", "Ayda 40 gerçekçi render", "Çok bloklu site projeleri", "Öncelikli destek"] },
+    { id: "ofis", label: "Ofis", priceTry: 12000, features: ["Ayda 250 proje üretimi / düzeltme", "Ayda 120 gerçekçi render", "Aynı hesapla birden çok cihaz", "Telefonla destek"] },
   ], trial: { days: 7, generate: 3, render: 2 }, payment: {} };
   let cfg = fallback;
   try { const r = await fetch("api/public/config"); if (r.ok) cfg = await r.json(); } catch {}

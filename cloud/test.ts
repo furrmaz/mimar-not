@@ -70,7 +70,7 @@ const wait = async (tok: string, id: string) => { for (;;) { await new Promise((
   r = await call(`/api/admin/users/${uid}/activate`, { admin: true, body: { plan: "profesyonel", months: 3, note: "dekont 123" } });
   ok(r.s === 200 && r.j.status === "active" && r.j.limits.generate === 80 && r.j.used.generate === 0, "abonelik açıldı, dönem sıfırlandı");
   r = await call(`/api/admin/users/${uid}`, { admin: true });
-  ok(r.j.payments[0].amount_try === 7470, "ödeme kaydı 3×2490");
+  ok(r.j.payments[0].amount_try === 22500, "ödeme kaydı 3×7500");
   // abone iken üretim + iptal
   delay = 3000;
   r = await call("/api/jobs/generate", { tok, body: { notes: "2 katlı villa, 3 yatak odası" } });
