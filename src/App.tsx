@@ -8,6 +8,9 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { ProgramEditor } from "./components/ProgramEditor";
 import { ZoningPanel } from "./components/ZoningPanel";
 import { ThreeView } from "./components/ThreeView";
+import { AuditPanel } from "./components/AuditPanel";
+import { projectAudit, type AuditItem } from "./geometry/audit";
+import { briefChecks } from "./components/RequirementsCard";
 import { SvgSheet } from "./components/SvgSheet";
 import { download, fromProjectFile, generateProgram, lastGen, loadProjects, newProject, saveOutput, saveProjects, setCurrentProject, slug, toProjectFile, type Project } from "./store";
 import { SAMPLE_NOTES, SAMPLE_PROGRAM } from "./sample";
@@ -38,7 +41,7 @@ import { cachedMe, cloudConfigured, onAccount, refreshMe, signedIn, type Me } fr
 /** Demo derlemesi (VITE_DEMO=1): API ve indirmeler olmadan, örnek projeyle açılır. */
 const DEMO = import.meta.env.VITE_DEMO === "1";
 
-type Tab = "program" | "plan" | "section" | "elevation" | "3d" | "zoning" | "areas";
+type Tab = "program" | "plan" | "section" | "elevation" | "3d" | "zoning" | "areas" | "audit";
 const TABS: { id: Tab; label: string }[] = [
   { id: "program", label: "Program" },
   { id: "plan", label: "Kat Planları" },
@@ -47,6 +50,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "3d", label: "3D Model" },
   { id: "zoning", label: "İmar & Vaziyet" },
   { id: "areas", label: "Alanlar & Maliyet" },
+  { id: "audit", label: "Denetim" },
 ];
 
 export default function App() {
@@ -135,6 +139,11 @@ export default function App() {
   const layout = useMemo(() => (view ? buildLayout(view) : null), [view]);
   const issues = useMemo(() => (layout ? roomChecks(layout) : []), [layout]);
   const flagged = useMemo(() => new Set(issues.filter((i) => !i.soft).map((i) => i.roomId)), [issues]);
+  const audit = useMemo(() => (view && layout ? projectAudit(view, layout, briefChecks(view, project.brief)) : null), [view, layout, project.brief]);
+  /** Planda gösterilen denetim maddesi; tesisat şeması ve denetim işaretleri katmanları */
+  const [focus, setFocus] = useState<AuditItem | null>(null);
+  const [showMep, setShowMep] = useState(false);
+  const [showMarks, setShowMarks] = useState(false);
   useEffect(() => {
     if (layout && floorIdx >= layout.floors.length) setFloorIdx(0);
   }, [layout, floorIdx]);
@@ -449,7 +458,7 @@ export default function App() {
             <>
               <nav className="tabs">
                 {TABS.map((t) => (
-                  <button key={t.id} className={tab === t.id ? "active" : ""} onClick={() => setTab(t.id)}>{t.label}</button>
+                  <button key={t.id} className={tab === t.id ? "active" : ""} onClick={() => setTab(t.id)}>{t.label}{t.id === "audit" && audit ? ` (${audit.open})` : ""}</button>
                 ))}
                 <span className="spacer" />
                 <div className="export">
@@ -490,6 +499,8 @@ export default function App() {
                         <button key={f.level} className={floorIdx === i ? "active" : ""} onClick={() => setFloorIdx(i)}>{f.name}</button>
                       ))}
                       <span className="spacer" />
+                      <button className={showMep ? "active" : ""} onClick={() => setShowMep(!showMep)} title="Islak hacim şaftları, pis su / temiz su hatları, elektrik panosu ve kombi (avan şema)">Tesisat şeması</button>
+                      <button className={showMarks ? "active" : ""} onClick={() => { setShowMarks(!showMarks); setFocus(null); }} title="Denetimde bulunan sorunları bu katta daireyle göster">Denetim işaretleri</button>
                       <button className={editPlan ? "active" : ""} onClick={() => setEditPlan(!editPlan)} title="Oda sınırlarını ve hol bandını sürükleyerek değiştir">
                         {editPlan ? "Düzenlemeyi bitir" : "✎ Sınırları düzenle"}
                       </button>
@@ -497,9 +508,29 @@ export default function App() {
                         <button onClick={() => setView({ ...view, design: { variant: view.design?.variant, massing: view.design?.massing } })} title="Elle yapılan sınır değişikliklerini geri al">Otomatiğe dön</button>
                       )}
                     </div>
+                    {focus && <div className="muted small" style={{ marginBottom: 8 }}>⌖ {focus.text} <button className="link" onClick={() => setFocus(null)}>İşareti kaldır</button> · <button className="link" onClick={() => setTab("audit")}>Denetime dön</button></div>}
+                    {showMep && (
+                      <div className="mep-legend">
+                        <span><i style={{ borderTop: "2px dashed #8d5b3a" }} />Pis su</span>
+                        <span><i style={{ borderTop: "2px solid #2f7fd8" }} />Temiz su</span>
+                        <span>⊠ Şaft</span><span style={{ color: "#b45309" }}>▬ Elektrik panosu</span><span style={{ color: "#c0392b" }}>Ⓚ Kombi</span>
+                        <span>Avan şemadır; kesin güzergâh tesisat projesinde belirlenir. DXF'te P-SAFT, P-PIS-SU, P-TEMIZ-SU, E-PANO katmanlarında (kapalı gelir).</span>
+                      </div>
+                    )}
                     {editPlan && <div className="muted small" style={{ marginBottom: 8 }}>Turuncu kesikli çizgileri sürükleyin: dikey olanlar yan yana odaların sınırı, yatay olan hol bandının yeri (tüm katlarda birlikte kayar). 5 cm adımla oturur.</div>}
                     <SvgSheet
-                      svg={planSVG(layout, layout.floors[floorIdx] ?? layout.floors[0], view, { flag: flagged })}
+                      svg={planSVG(layout, layout.floors[floorIdx] ?? layout.floors[0], view, {
+                        flag: flagged,
+                        mep: showMep,
+                        marks: (() => {
+                          const lv = (layout.floors[floorIdx] ?? layout.floors[0]).level;
+                          const color = (i: AuditItem) => (i.severity === "hata" ? "#c0392b" : i.severity === "uyari" ? "#d97706" : "#2d5a8a");
+                          const list = showMarks ? (audit?.items ?? []).filter((i) => i.at && i.level === lv && i.severity !== "oneri") : [];
+                          const marks = list.map((i) => ({ ...i.at!, color: color(i), active: focus?.id === i.id }));
+                          if (focus?.at && focus.level === lv && !list.some((i) => i.id === focus.id)) marks.push({ ...focus.at, color: color(focus), active: true });
+                          return marks;
+                        })(),
+                      })}
                       name={`${view.projectName}-${layout.floors[floorIdx]?.name}`}
                       overlay={editPlan ? <PlanEditOverlay L={layout} floor={layout.floors[floorIdx] ?? layout.floors[0]} program={view} onChange={setView} /> : undefined}
                     />
@@ -528,9 +559,20 @@ export default function App() {
                     <SvgSheet svg={elevationSVG(layout, view, facade)} name={`${view.projectName}-${FACADE_NAMES[facade]}`} />
                   </>
                 )}
-                {tab === "3d" && <ThreeView layout={layout} program={view} refImages={project.refImages ?? []} onSettings={() => setShowSettings(true)} onChange={DEMO ? undefined : setView} />}
+                {tab === "3d" && <ThreeView layout={layout} program={view} audit={audit} refImages={project.refImages ?? []} onSettings={() => setShowSettings(true)} onChange={DEMO ? undefined : setView} />}
                 {tab === "zoning" && <ZoningPanel program={view} layout={layout} onChange={setView} />}
                 {tab === "areas" && <AreasPanel program={view} layout={layout} />}
+                {tab === "audit" && audit && (
+                  <AuditPanel
+                    audit={audit}
+                    onLocate={(it) => {
+                      const i = layout.floors.findIndex((f) => f.level === it.level);
+                      if (i >= 0) setFloorIdx(i);
+                      setFocus(it);
+                      setTab("plan");
+                    }}
+                  />
+                )}
               </div>
               {printMode === "sunum" ? <Presentation program={view} root={program!} layout={layout} office={office} /> : <PrintSet program={view} root={program!} layout={layout} office={office} />}
             </>

@@ -1,6 +1,6 @@
 {
   "name": "mimar-not",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Mimarın müşteri görüşmesi notlarından yapay zekâ ile kat planı, kesit, cephe ve 3D model üreten uygulama",
   "scripts": {
     "dev": "concurrently -n api,web -c blue,green \"tsx watch server/index.ts\" \"vite\"",
@@ -22,6 +22,7 @@
     "test:villa": "tsx scripts/test-villa.ts",
     "test:dxf": "tsx scripts/test-dxf.ts",
     "test:interior": "tsx scripts/test-interior.ts",
+    "test:audit": "tsx scripts/test-audit.ts",
     "site:images": "node scripts/fetch-site-images.mjs"
   },
   "license": "UNLICENSED",

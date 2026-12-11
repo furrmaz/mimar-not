@@ -15,6 +15,7 @@ import type { Program } from "../shared/schema";
 import { parkingStalls, sitePool, zoningCheck } from "./zoning";
 import { furnishFloor, furnitureLabel, furnitureSymbol, localSize, type Furniture } from "./furniture";
 import { lightingPlan } from "./interior";
+import { mepPlan } from "./mep";
 import { DxfDoc, type LayerDef, type LtypeDef, type Pt, type Space } from "./dxfwriter";
 
 export type DxfUnit = "m" | "cm" | "mm";
@@ -43,6 +44,11 @@ const LAYERS: LayerDef[] = [
   { name: "A-MOBILYA", color: 9, lw: 13 },
   // tavan aydınlatma ön planı: katman kapalı gelir (eksi renk), tavan planı için açılır
   { name: "A-AYDINLATMA", color: -50, lw: 13 },
+  // avan tesisat şeması: katmanlar kapalı gelir, tesisat koordinasyonu için açılır
+  { name: "P-SAFT", color: -8, lw: 25 },
+  { name: "P-PIS-SU", color: -30, lw: 25, ltype: "KESIK" },
+  { name: "P-TEMIZ-SU", color: -5, lw: 18 },
+  { name: "E-PANO", color: -40, lw: 18 },
   { name: "A-OLCU", color: 1, lw: 13 },
   { name: "A-KOT", color: 1, lw: 18 },
   { name: "A-KESIT-HATTI", color: 1, lw: 35, ltype: "KESIT" },
@@ -315,6 +321,24 @@ function drawPlan(d: Space, L: BuildingLayout, fl: BuildingLayout["floors"][numb
       const [a2, b2] = P(pt.x + (along ? w - 0.05 : 0.1), pt.y + (along ? 0.1 : h - 0.05));
       d.line("A-AYDINLATMA", a1, b1, a2, b2);
     }
+  }
+  // tesisat şeması (avan)
+  const mp = mepPlan(L);
+  for (const s of mp.shafts) {
+    if (!s.levels.includes(fl.level)) continue;
+    const [x, y] = P(s.rect.x, s.rect.y);
+    d.rect("P-SAFT", x, y, s.rect.w, s.rect.h);
+    d.line("P-SAFT", x, y, x + s.rect.w, y + s.rect.h);
+    d.line("P-SAFT", x, y + s.rect.h, x + s.rect.w, y);
+    d.text("P-SAFT", x + s.rect.w / 2, y + s.rect.h + 0.08, 0.12, s.id, 1);
+  }
+  for (const p of mp.pipes) if (p.level === fl.level) d.pline(p.kind === "atik" ? "P-PIS-SU" : "P-TEMIZ-SU", p.pts.map(([x, y]) => P(x, y)));
+  for (const pt of mp.points) {
+    if (pt.level !== fl.level) continue;
+    const [x, y] = P(pt.x, pt.y);
+    if (pt.kind === "pano") d.rect("E-PANO", x - 0.2, y - 0.06, 0.4, 0.12);
+    else d.circle("E-PANO", x, y, 0.2);
+    d.text("E-PANO", x, y + 0.25, 0.1, pt.label, 1);
   }
   if (L.stair) {
     const g = stairGeom(L.stair, L.stairInfo ?? legacyStairInfo(L.stair, L.H), L.H);
