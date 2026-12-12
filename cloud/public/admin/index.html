@@ -236,7 +236,7 @@ async function openUser(id, note) {
     </table>
     <h3>Son kullanım</h3>
     <table><tr><th>Zaman</th><th>Tür</th><th>Sonuç</th><th>Maliyet</th></tr>
-      ${usage.map((x) => `<tr><td class="small">${dt(x.at)}</td><td>${x.kind === "generate" ? "Üretim" : "Render"} <span class="muted small">${esc(x.detail.slice(0, 80))}</span></td><td>${x.ok ? "✓" : "✗"}</td><td>${usd(x.cost_usd)}<div class="muted small">${x.input_tokens ? `${x.input_tokens}/${x.output_tokens} tk` : ""}</div></td></tr>`).join("") || `<tr><td colspan="4" class="muted">Yok</td></tr>`}
+      ${usage.map((x) => `<tr><td class="small">${dt(x.at)}</td><td>${x.kind === "generate" ? "Üretim" : x.kind === "transcribe" ? "Ses → metin" : "Render"} <span class="muted small">${esc(x.detail.slice(0, 80))}</span></td><td>${x.ok ? "✓" : "✗"}</td><td>${usd(x.cost_usd)}<div class="muted small">${x.input_tokens && x.kind !== "transcribe" ? `${x.input_tokens}/${x.output_tokens} tk` : ""}</div></td></tr>`).join("") || `<tr><td colspan="4" class="muted">Yok</td></tr>`}
     </table>
     <h3>Cihazlar</h3>
     <div class="small muted">${sessions.map((s) => `${esc(s.device)} · son ${dt(s.last_seen)}`).join("<br>") || "Oturum yok"}</div>`;
@@ -299,6 +299,14 @@ async function loadSettings(note) {
         ${fld("HF_API_KEY_SECRET", "Higgsfield Secret")}
       </div>`,
       `<button data-test="claude">Claude'u dene</button><button data-test="higgsfield">Higgsfield'ı dene</button>`)}
+    ${box("stt", "Görüşme kaydı → metin", `Mimarların uygulamada kaydettiği görüşmeler bu servisle Türkçe metne çevrilir. Groq (Whisper large v3 turbo) saatte ≈ 0,04 $; OpenAI (gpt-4o-mini-transcribe) saatte ≈ 0,18 $ ve yalnız Groq çalışmazsa yedek olarak kullanılır. Durum: <b>${S.hasStt ? "açık" : "kapalı"}</b>. Abonelere anahtar ya da servis adı gösterilmez.${S.sttAlert ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#fdecea;color:#8a1c12"><b>Ses → metin çalışmıyor.</b> Son hata (${new Date(S.sttAlert.at).toLocaleString("tr-TR")}): ${esc(S.sttAlert.message)} Anahtarı yeniden girip "Ses servisini dene" düğmesine basın.</div>` : ""}`,
+      `<div class="grid">
+        ${fld("GROQ_API_KEY", "Groq API anahtarı", { help: "console.groq.com → API Keys. Billing'den aylık harcama sınırı koyun." })}
+        ${fld("OPENAI_API_KEY", "OpenAI API anahtarı (isteğe bağlı yedek)", { help: "platform.openai.com → API keys." })}
+        ${fld("STT_MONTHLY_MIN", "Abone başına aylık dakika", { type: "number", ph: "1200" })}
+        ${fld("STT_TRIAL_MIN", "Denemede dakika", { type: "number", ph: "120" })}
+      </div>`,
+      `<button data-test="stt">Ses servisini dene</button>`)}
     ${box("mkt", "Pazarlama: müşteri bulma", `"Müşteri bul" sekmesindeki aramalar Google Places API ile yapılır, ücreti bu Google Cloud hesabından ödenir. Durum: <b>${S.hasPlaces ? "açık" : "kapalı"}</b>. Anahtar yalnız sunucuda kullanılır, abonelere hiçbir şey gösterilmez.`,
       `<div class="grid">${fld("GOOGLE_PLACES_API_KEY", "Google Places API anahtarı", { help: 'console.cloud.google.com → API\'ler ve Hizmetler → Kimlik bilgileri. Projede "Places API (New)" açık olmalı.' })}</div>`,
       `<button data-test="places">Google Places'ı dene</button>`)}
@@ -352,8 +360,8 @@ async function loadSettings(note) {
   V.querySelectorAll("[data-test]").forEach((b) => (b.onclick = async () => {
     const sec = b.closest("section").id, v = vals(sec), k = b.dataset.test; msg(sec, "Deneniyor…");
     try {
-      const r = await api("/api/admin/settings/test", k === "claude" ? { kind: "claude", key: v.ANTHROPIC_API_KEY, model: v.CLAUDE_MODEL } : k === "places" ? { kind: "places", key: v.GOOGLE_PLACES_API_KEY } : { kind: "higgsfield", keyId: v.HF_API_KEY_ID, secret: v.HF_API_KEY_SECRET });
-      msg(sec, r.message + (v.ANTHROPIC_API_KEY || v.HF_API_KEY_SECRET || v.GOOGLE_PLACES_API_KEY ? " Kaydetmeyi unutmayın." : ""));
+      const r = await api("/api/admin/settings/test", k === "claude" ? { kind: "claude", key: v.ANTHROPIC_API_KEY, model: v.CLAUDE_MODEL } : k === "places" ? { kind: "places", key: v.GOOGLE_PLACES_API_KEY } : k === "stt" ? { kind: "stt", groq: v.GROQ_API_KEY, openai: v.OPENAI_API_KEY } : { kind: "higgsfield", keyId: v.HF_API_KEY_ID, secret: v.HF_API_KEY_SECRET });
+      msg(sec, r.message + (v.ANTHROPIC_API_KEY || v.HF_API_KEY_SECRET || v.GOOGLE_PLACES_API_KEY || v.GROQ_API_KEY || v.OPENAI_API_KEY ? " Kaydetmeyi unutmayın." : ""));
     } catch (e) { msg(sec, e.message, true); }
   }));
   $("#addPlan").onclick = () => $("#planRows").insertAdjacentHTML("beforeend", planRow({ id: "", label: "", priceTry: 0, generate: 0, render: 0, features: [] }));

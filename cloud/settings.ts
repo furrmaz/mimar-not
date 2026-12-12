@@ -13,6 +13,10 @@ export const SETTINGS: SettingDef[] = [
   { key: "CLAUDE_MODEL" },
   { key: "HF_API_KEY_ID" },
   { key: "HF_API_KEY_SECRET", secret: true },
+  // Görüşme kaydı → metin (Groq Whisper; OpenAI yedek) ve aylık dakika sınırları
+  { key: "GROQ_API_KEY", secret: true },
+  { key: "OPENAI_API_KEY", secret: true },
+  { key: "STT_MONTHLY_MIN" }, { key: "STT_TRIAL_MIN" },
   // Pazarlama: müşteri bulma (yalnız yönetim paneli)
   { key: "GOOGLE_PLACES_API_KEY", secret: true },
   { key: "PAY_BANK" }, { key: "PAY_HOLDER" }, { key: "PAY_IBAN" },

@@ -20,7 +20,12 @@ export interface Project {
   history?: { program: Program; label: string; at: number }[];
   /** Plan üstü notlar (mimarın ve müşterinin) */
   planNotes?: PlanNote[];
+  /** Tadilat / kentsel dönüşüm: binanın mevcut hali (rölöveden) ve çalışma biçimi */
+  existing?: Program | null;
+  reno?: Reno;
 }
+
+export interface Reno { mode: "tadilat" | "donusum"; ownerGain?: number }
 
 /** Plan üstüne bırakılan not: nokta (w/h yok) ya da kutu. Planhane'ye toplu düzeltme olarak gönderilir. */
 export interface PlanNote {
@@ -47,11 +52,13 @@ export interface ProjectFile {
   refImages?: string[];
   history?: Project["history"];
   planNotes?: PlanNote[];
+  existing?: Program | null;
+  reno?: Reno;
   savedAt: string;
 }
 
 export function toProjectFile(p: Project): string {
-  const f: ProjectFile = { format: "mimarnot", version: 1, title: p.title, notes: p.notes, program: p.program, brief: p.brief, refImages: p.refImages, history: p.history, planNotes: p.planNotes, savedAt: new Date().toISOString() };
+  const f: ProjectFile = { format: "mimarnot", version: 1, title: p.title, notes: p.notes, program: p.program, brief: p.brief, refImages: p.refImages, history: p.history, planNotes: p.planNotes, existing: p.existing, reno: p.reno, savedAt: new Date().toISOString() };
   return JSON.stringify(f, null, 2);
 }
 
@@ -62,7 +69,7 @@ export function fromProjectFile(text: string): Project {
     return { ...newProject(data.clientName || data.projectName || "İçe aktarılan"), program: data as Program };
   }
   if (!data || data.format !== "mimarnot") throw new Error("Bu dosya bir Planhane projesi değil.");
-  return { ...newProject(data.title || "Proje"), notes: data.notes ?? "", program: data.program ?? null, brief: data.brief, refImages: data.refImages, history: data.history, planNotes: data.planNotes };
+  return { ...newProject(data.title || "Proje"), notes: data.notes ?? "", program: data.program ?? null, brief: data.brief, refImages: data.refImages, history: data.history, planNotes: data.planNotes, existing: data.existing ?? null, reno: data.reno };
 }
 
 const KEY = "mimar-not.projects.v1";
@@ -99,7 +106,7 @@ export const lastGen: { raw: unknown; warnings: string[]; at: number } = { raw: 
 export async function generateProgram(
   notes: string,
   previous: Program | null,
-  extra: { revision?: string; brief?: Record<string, string>; images?: { mediaType: string; data: string }[] } = {},
+  extra: { revision?: string; brief?: Record<string, string>; images?: { mediaType: string; data: string }[]; task?: "existing" | "tadilat" | "donusum"; existingProgram?: Program; ownerGain?: number } = {},
   signal?: AbortSignal,
 ): Promise<Program> {
   try {

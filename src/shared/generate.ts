@@ -20,6 +20,11 @@ export interface GenerateRequest {
   images?: { mediaType: string; data: string }[];
   /** Ofisin kalıcı tercihleri ve önceki düzeltmeleri (mimarın cihazında saklanır) */
   officePrefs?: string;
+  /** Mevcut plan üzerinden çalışma: existing = rölöveden mevcut durumu çıkar; tadilat / donusum = existingProgram'dan öneri */
+  task?: "existing" | "tadilat" | "donusum";
+  existingProgram?: Program;
+  /** Kentsel dönüşümde hak sahibine verilecek asgari alan artışı (%) */
+  ownerGain?: number;
 }
 export interface GenerateResult {
   program: Program;
@@ -40,7 +45,8 @@ export function buildUserContent(body: GenerateRequest): Anthropic.Beta.BetaCont
   const { previous, brief } = body;
   const images = (Array.isArray(body.images) ? body.images : []).slice(0, 6).filter((im) => /^image\/(jpeg|png|webp|gif)$/.test(im?.mediaType) && typeof im.data === "string");
   if (revision && !previous) throw new GenerateError(400, "Düzeltme için önce bir proje üretilmiş olmalı.");
-  if (!revision && notes.length < 10 && !(brief && Object.keys(brief).length) && !images.length)
+  if ((body.task === "tadilat" || body.task === "donusum") && !body.existingProgram) throw new GenerateError(400, "Önce mevcut durumu çıkarın.");
+  if (!revision && !body.existingProgram && notes.length < 10 && !(brief && Object.keys(brief).length) && !images.length)
     throw new GenerateError(400, "Not çok kısa. Müşterinin isteklerini yazın ya da bir görsel (eskiz, referans, imar durumu) ekleyin.");
   const briefText = brief && Object.keys(brief).length
     ? `\n\nMimarın formda seçtiği kesin değerler (notlarla çelişirse bunlar geçerlidir):\n${Object.entries(brief).map(([k, v]) => `- ${k}: ${v}`).join("\n")}`
@@ -54,7 +60,16 @@ export function buildUserContent(body: GenerateRequest): Anthropic.Beta.BetaCont
     : "";
   const notesText = notes || "(Not yazılmadı; programı ekteki görsellerden ve formdan çıkar.)";
   let text: string;
-  if (revision) {
+  const task = body.task;
+  if (task === "existing") {
+    text = `GÖREV: MEVCUT DURUM (RÖLÖVE) ÇIKARMA. Ekteki mevcut proje / rölöve / plan fotoğraflarından ve notlardan binanın BUGÜNKÜ halini bina programına aktar. Hiçbir şeyi iyileştirme, yeni oda ekleme, alan büyütme: kat sayısı, kat adları, oda adları, oda alanları (ölçüden), odaların ön/arka konumu, daireler (apartmansa blocks + unitTypes, her daire tipi ve katlardaki daire sayısı) çizimdeki gibi olsun. Notlarda müşterinin yeni istekleri varsa bunları UYGULAMA (sonraki adımda tadilat önerisine girecek). "requirements" listesine mevcut binada yönetmeliğe göre eksik gördüklerini (asansör, otopark, sığınak, ıslak hacim havalandırması, merdiven genişliği) "karsilanmadi" ya da "kismen" olarak yaz. Okuyamadığın ölçüleri "assumptions" listesine yaz. "projectName" sonuna " (Mevcut)" ekle.\n\nMimar notları:\n<notlar>\n${notesText}\n</notlar>${briefText}${imgText}`;
+  } else if ((task === "tadilat" || task === "donusum") && body.existingProgram) {
+    const ex = JSON.stringify(body.existingProgram);
+    const gain = Math.max(0, Math.min(100, Number(body.ownerGain) || 0));
+    text = task === "tadilat"
+      ? `GÖREV: TADİLAT ÖNERİSİ. Aşağıdaki mevcut binayı müşterinin isteklerine göre yeniden düzenle.\n\nMevcut bina programı (JSON):\n${ex}\n\nMüşteri istekleri ve mimar notları:\n<notlar>\n${notesText}\n</notlar>${briefText}${imgText}${prefsText}\n\nTadilat kuralları: bina oturumu (footprint), kat sayısı, kat yüksekliği, çatı ve merdiven yeri korunur (taşıyıcı sistem ve dış duvarlar değişmez); notlarda açıkça istenmedikçe kat ekleme ya da genişletme yapma. Islak hacimleri (banyo, wc, mutfak) mümkün olduğunca mevcut yerlerinde ya da hemen yanında tut (tesisat şaftı); taşınıyorsa "assumptions" içinde belirt. İç bölmeleri müşterinin isteğine göre değiştir; odaları birleştirme, bölme, salon–mutfak açma gibi kararları "assumptions" listesine "Tadilat:" önekiyle tek tek yaz (ör. "Tadilat: Mutfak ile salon arasındaki duvar kaldırıldı, açık mutfak"). Taşıyıcı olabilecek bir duvara dokunuyorsan "openQuestions" listesine statik kontrol notu ekle. Oda adlarını değişmeyen odalarda mevcut programdakiyle aynı yaz ki karşılaştırma yapılabilsin. "projectName" sonuna " (Tadilat önerisi)" ekle.`
+      : `GÖREV: KENTSEL DÖNÜŞÜM ÖNERİSİ (6306 sayılı Kanun). Aşağıdaki mevcut bina yıkılıp aynı parselde yeniden yapılacak.\n\nMevcut bina programı (JSON):\n${ex}\n\nMimar / müteahhit notları:\n<notlar>\n${notesText}\n</notlar>${briefText}${imgText}${prefsText}\n\nDönüşüm kuralları: yeni binayı notlardaki ve formdaki imar değerleriyle (TAKS, KAKS/emsal, kat adedi, Hmax, çekmeler) tasarla; verilmemişse mevcut oturum ve kat sayısını esas al, yükseltmeyi "openQuestions" içine yaz. Mevcut binadaki her bağımsız bölüm (daire, dükkan) bir hak sahibidir: yeni binada her hak sahibine net alanı mevcut bölümünün en az ${gain > 0 ? `%${gain} fazlası` : "kadarı"} olan bir daire ayır (tip ve oda sayısı mevcut daireye yakın ya da büyük). Kalan daireler müteahhit payıdır; müteahhit payı için piyasada satışı kolay tipler (2+1, 3+1) öner. Apartman olduğu için "blocks" ve "unitTypes" kullan. Yönetmelik gereği otopark (kapalı otopark ya da açık), sığınak, asansör (4 kattan fazlaysa), teknik hacim, çöp odası ekle ve "requirements" listesine yaz. Her hak sahibi için "requirements" listesine "Hak sahibi: <mevcut bölüm> (<eski m²>) → <yeni tip> (<yeni m²>)" maddesi ekle. "projectName" sonuna " (Dönüşüm önerisi)" ekle.`;
+  } else if (revision) {
     text = `Mevcut bina programı (JSON):\n${JSON.stringify(previous)}\n\nMimarın düzeltme isteği:\n<duzeltme>\n${revision}\n</duzeltme>${imgText}\n\nYalnızca istenen değişikliği uygula. İstekle ilgisi olmayan her şeyi (oda adları, alanlar, katlar, imar değerleri, varsayımlar) aynen koru. Değişikliğin yan etkisi varsa (ör. oturum alanı büyümeli) onu da düzelt ve "assumptions" listesine kısa bir not ekle. İstek arsayla ilgiliyse (eğim, arsanın yol kotunun altında olması, bodrumun açık cephesi) şemadaki karşılığını (site.slope, site.lotBelowRoad, bodrum katı level -1) güncelle; istenen bir şeyi şemada karşılığı olduğu halde "karsilanmadi" diye bırakma. "requirements" listesini güncelle: düzeltilen maddelerin durumunu yeniden değerlendir.`;
   } else if (previous) {
     text = `Mevcut bina programı (JSON):\n${JSON.stringify(previous)}\n\nMimarın yeni/ek notları — programı bunlara göre güncelle:\n<notlar>\n${notesText}\n</notlar>${briefText}${imgText}${prefsText}`;

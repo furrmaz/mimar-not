@@ -21,7 +21,7 @@ let mainWin: BrowserWindow | null = null;
 app.on("second-instance", () => { if (mainWin && !mainWin.isDestroyed()) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); } });
 const configPath = () => path.join(app.getPath("userData"), "ayarlar.json");
 
-interface Config { apiKeyEnc?: string; apiKeyPlain?: string; model?: string; hfEnc?: string; hfPlain?: string }
+interface Config { apiKeyEnc?: string; apiKeyPlain?: string; model?: string; hfEnc?: string; hfPlain?: string; groqEnc?: string; groqPlain?: string }
 
 function readConfig(): Config {
   try { return JSON.parse(fs.readFileSync(configPath(), "utf8")); } catch { return {}; }
@@ -65,6 +65,19 @@ function setHiggsfield(keyId: string, secret: string) {
   writeConfig(c);
 }
 
+function getGroq(): string | undefined {
+  if (process.env.GROQ_API_KEY) return process.env.GROQ_API_KEY;
+  const c = readConfig();
+  if (c.groqEnc && safeStorage.isEncryptionAvailable()) { try { return safeStorage.decryptString(Buffer.from(c.groqEnc, "base64")); } catch { /* bozuk */ } }
+  return c.groqPlain;
+}
+function setGroq(key: string) {
+  const c = readConfig();
+  delete c.groqEnc; delete c.groqPlain;
+  if (key) { const r = enc(key); if (r.e) c.groqEnc = r.e; else c.groqPlain = r.p; }
+  writeConfig(c);
+}
+
 /** Çıktıların varsayılan klasörü: Belgeler/Planhane/<proje> */
 function outputDir(project: string) {
   const safe = project.replace(/[\\/:*?"<>|]+/g, "-").trim() || "Proje";
@@ -89,6 +102,7 @@ async function start() {
   const server = createApp({
     getApiKey,
     getHiggsfield,
+    getStt: () => ({ groq: getGroq() }),
     model: readConfig().model,
     staticDir: path.join(__dirname, "..", "dist"),
     desktop: true,
@@ -129,7 +143,8 @@ async function start() {
   ipcMain.handle("update:install", () => { if (lastUpdate.state === "ready") autoUpdater.quitAndInstall(); });
   ipcMain.handle("app:version", () => app.getVersion());
   ipcMain.handle("settings:setHiggsfield", (_e, a: { keyId: string; secret: string }) => { setHiggsfield(String(a?.keyId ?? "").trim(), String(a?.secret ?? "").trim()); return { hasHiggsfield: Boolean(getHiggsfield()) }; });
-  ipcMain.handle("settings:get", () => ({ hasKey: Boolean(getApiKey()), keyHint: (getApiKey() ?? "").slice(-4), hasHiggsfield: Boolean(getHiggsfield()), hfHint: (getHiggsfield()?.keyId ?? "").slice(0, 6), outputRoot: path.join(app.getPath("documents"), "Planhane") }));
+  ipcMain.handle("settings:get", () => ({ hasKey: Boolean(getApiKey()), keyHint: (getApiKey() ?? "").slice(-4), hasHiggsfield: Boolean(getHiggsfield()), hfHint: (getHiggsfield()?.keyId ?? "").slice(0, 6), hasGroq: Boolean(getGroq()), outputRoot: path.join(app.getPath("documents"), "Planhane") }));
+  ipcMain.handle("settings:setGroq", (_e, key: string) => { setGroq(String(key ?? "").trim()); return { hasGroq: Boolean(getGroq()) }; });
   ipcMain.handle("settings:setKey", (_e, key: string) => { setApiKey(String(key ?? "").trim()); return { hasKey: Boolean(getApiKey()) }; });
 
   // Kaydet penceresi ile dosya yaz

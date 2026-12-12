@@ -17,6 +17,7 @@ import { openSettings } from "./settings";
 import { mountOffice } from "./office";
 import { mountShare } from "./share";
 import { openPlaces, SECTORS, ILLER, PlacesError } from "./places";
+import { transcribeAudio, SttError, STT_MAX_BYTES } from "../src/shared/stt";
 
 export interface CloudOptions {
   db: DB;
@@ -35,6 +36,8 @@ export interface CloudOptions {
   higgsfieldApi?: string;
   /** Test için Google Places adresi */
   placesApi?: string;
+  /** Test için konuşma tanıma adresleri */
+  sttApi?: { groq?: string; openai?: string };
   /** Ofis dosyalarının klasörü (varsayılan: geçici klasör; üretimde DATA_DIR/office-files) */
   filesDir?: string;
 }
@@ -102,6 +105,8 @@ export function createCloudApp(o: CloudOptions) {
   const places = openPlaces(db, { key: () => settings.get("GOOGLE_PLACES_API_KEY"), fetch: o.renderFetch, api: o.placesApi });
   /** Son render, servis hesabı yüzünden (anahtar / bakiye) başarısız olduysa: yönetim panelinde gösterilir */
   let renderAlert: { at: number; message: string } | null = null;
+  /** Son ses → metin çevirisi servis hesabı yüzünden başarısız olduysa */
+  let sttAlert: { at: number; message: string } | null = null;
   const conf = () => {
     const g = (k: string) => settings.get(k);
     // Higgsfield anahtarı "KeyID:Secret" tek parça girildiyse ayır
@@ -303,7 +308,7 @@ export function createCloudApp(o: CloudOptions) {
         const out = await generateWithClaude(client, body, { model, signal: job.ac.signal });
         if (!out || job.ac.signal.aborted) throw new DOMException("Durduruldu", "AbortError");
         const usage = out.usage as Parameters<typeof claudeCost>[1];
-        logUsage(u.id, "generate", true, { model: out.model ?? model, input: usage?.input_tokens, output: usage?.output_tokens, cost: claudeCost(out.model ?? model, usage), detail: body.revision ? "duzeltme" : body.previous ? "guncelleme" : "yeni" });
+        logUsage(u.id, "generate", true, { model: out.model ?? model, input: usage?.input_tokens, output: usage?.output_tokens, cost: claudeCost(out.model ?? model, usage), detail: body.task ? body.task : body.revision ? "duzeltme" : body.previous ? "guncelleme" : "yeni" });
         return { program: out.program, warnings: out.warnings, raw: out.raw, model: out.model };
       } catch (e) {
         if (!job.ac.signal.aborted) logUsage(u.id, "generate", false, { model, detail: (e as Error).message });
@@ -351,6 +356,56 @@ export function createCloudApp(o: CloudOptions) {
       }
     });
     res.json({ id: job.id });
+  });
+
+  // ---------- görüşme kaydı → metin (Groq Whisper, yedek OpenAI) ----------
+  // İstemci kaydı 1-5 dk'lık parçalar halinde ham ses olarak gönderir (?sec=süre&prev=önceki metnin sonu).
+  // Süre (sn) usage.input_tokens alanında tutulur; aylık sınır STT_MONTHLY_MIN (abone) / STT_TRIAL_MIN (deneme) dakika.
+  const sttMinutes = (u: UserRow) => {
+    const row = db.prepare("SELECT COALESCE(SUM(input_tokens),0) AS s FROM usage WHERE user_id=? AND kind='transcribe' AND ok=1 AND at>?").get(u.id, Date.now() - 30 * DAY) as { s: number };
+    return row.s / 60;
+  };
+  const sttLimit = (status: string) => {
+    const n = Number(settings.get(status === "trial" ? "STT_TRIAL_MIN" : "STT_MONTHLY_MIN"));
+    return Number.isFinite(n) && n > 0 ? n : status === "trial" ? 120 : 1200;
+  };
+  app.get("/api/transcribe", auth, (req, res) => {
+    const u = (req as Authed).user;
+    const e = entitlement(db, u, plans());
+    res.json({ available: Boolean(settings.get("GROQ_API_KEY") || settings.get("OPENAI_API_KEY")), usedMin: Math.round(sttMinutes(u)), limitMin: sttLimit(e.status) });
+  });
+  app.post("/api/transcribe", auth, express.raw({ type: () => true, limit: STT_MAX_BYTES }), async (req, res) => {
+    const u = (req as Authed).user;
+    const e = entitlement(db, u, plans());
+    if (e.status === "disabled" || e.status === "frozen" || e.status === "expired") {
+      res.status(e.status === "expired" ? 402 : 403).json({ code: e.status, error: e.status === "expired" ? "Aboneliğiniz etkin değil. Ses kaydını metne çevirmek için aboneliğinizi yenileyin." : "Hesabınız şu an kullanıma kapalı. Bizimle iletişime geçin." }); return;
+    }
+    const sec = Math.max(1, Math.min(900, Number(req.query.sec) || 60));
+    if (sttMinutes(u) + sec / 60 > sttLimit(e.status)) {
+      res.status(402).json({ code: "quota", error: `Son 30 gündeki ${sttLimit(e.status)} dakikalık ses kaydı hakkınız doldu. Notları yazarak devam edebilirsiniz.` }); return;
+    }
+    const buf = req.body as Buffer;
+    if (!Buffer.isBuffer(buf) || !buf.length) { res.status(400).json({ error: "Ses kaydı boş." }); return; }
+    const mime = String(req.get("content-type") ?? "audio/webm").split(";")[0];
+    try {
+      const out = await transcribeAudio(new Blob([new Uint8Array(buf)], { type: mime }), { groq: settings.get("GROQ_API_KEY"), openai: settings.get("OPENAI_API_KEY") }, {
+        fetch: o.renderFetch, api: o.sttApi, seconds: sec, prev: String(req.query.prev ?? "").slice(0, 400),
+      });
+      sttAlert = null;
+      db.prepare("INSERT INTO usage (user_id,kind,at,ok,model,input_tokens,output_tokens,cost_usd,detail) VALUES (?,?,?,?,?,?,?,?,?)")
+        .run(u.id, "transcribe", Date.now(), 1, out.model, Math.round(sec), out.text.length, out.costUsd, `${Math.round(sec)} sn`);
+      res.json({ text: out.text });
+    } catch (err) {
+      const se = err instanceof SttError ? err : new SttError((err as Error).message);
+      logUsage(u.id, "transcribe", false, { detail: se.message });
+      if (se.account || se.status === 503) {
+        // servis hesabının sorunu: aboneye anahtar / ayar söylenmez, yönetim panelinde uyarı çıkar
+        sttAlert = { at: Date.now(), message: se.message };
+        console.error("[transcribe]", se.message);
+        res.status(503).json({ error: "Ses kaydı şu an metne çevrilemiyor. Kaydınız cihazınızda duruyor; biraz sonra yeniden deneyin." }); return;
+      }
+      res.status(se.status >= 400 && se.status < 600 ? se.status : 502).json({ error: se.status === 413 ? "Ses parçası çok büyük." : "Ses metne çevrilemedi, yeniden deneyin." });
+    }
   });
 
   app.get("/api/jobs/:id", auth, (req, res) => {
@@ -428,7 +483,7 @@ export function createCloudApp(o: CloudOptions) {
   // ---------- ayarlar (API anahtarları, ödeme bilgileri, deneme, planlar) ----------
   const settingsView = () => {
     const c = conf();
-    return { items: settings.view(), plans: plans(), trial: loadTrial(), model: c.model, hasClaude: Boolean(c.anthropicKey), hasHiggsfield: Boolean(c.higgsfield), hasPlaces: Boolean(settings.get("GOOGLE_PLACES_API_KEY")), renderAlert, adminUser: adminCreds()?.user ?? "", tokenLogin: Boolean(adminToken()) };
+    return { items: settings.view(), plans: plans(), trial: loadTrial(), model: c.model, hasClaude: Boolean(c.anthropicKey), hasHiggsfield: Boolean(c.higgsfield), hasPlaces: Boolean(settings.get("GOOGLE_PLACES_API_KEY")), hasStt: Boolean(settings.get("GROQ_API_KEY") || settings.get("OPENAI_API_KEY")), sttAlert, renderAlert, adminUser: adminCreds()?.user ?? "", tokenLogin: Boolean(adminToken()) };
   };
   app.get("/api/admin/settings", admin, (_req, res) => { res.json(settingsView()); });
   app.post("/api/admin/settings", admin, (req, res) => {
@@ -476,6 +531,21 @@ export function createCloudApp(o: CloudOptions) {
         await testHiggsfield(keys, f, o.higgsfieldApi);
         if (!id) renderAlert = null;
         res.json({ ok: true, message: "Higgsfield anahtarı çalışıyor." });
+      } else if (b.kind === "stt") {
+        const groq = String(b.groq ?? "").trim() || settings.get("GROQ_API_KEY");
+        const openai = String(b.openai ?? "").trim() || settings.get("OPENAI_API_KEY");
+        if (!groq && !openai) throw new Error("Groq ya da OpenAI anahtarı girilmemiş.");
+        const msgs: string[] = [];
+        const check = async (name: string, url: string, key: string) => {
+          const r = await f(url, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) });
+          if (r.status === 401 || r.status === 403) throw new Error(`${name} anahtarı geçersiz.`);
+          if (!r.ok) throw new Error(`${name} yanıtı: ${r.status}`);
+          msgs.push(`${name} anahtarı çalışıyor.`);
+        };
+        if (groq) await check("Groq", (o.sttApi?.groq ?? "https://api.groq.com/openai/v1") + "/models", groq);
+        if (openai) await check("OpenAI", (o.sttApi?.openai ?? "https://api.openai.com/v1") + "/models", openai);
+        if (!String(b.groq ?? "").trim() && !String(b.openai ?? "").trim()) sttAlert = null;
+        res.json({ ok: true, message: msgs.join(" ") });
       } else if (b.kind === "places") {
         await places.test(String(b.key ?? "").trim() || settings.get("GOOGLE_PLACES_API_KEY"));
         res.json({ ok: true, message: "Google Places anahtarı çalışıyor." });
