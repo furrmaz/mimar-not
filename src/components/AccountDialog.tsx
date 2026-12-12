@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  cachedMe, changePassword, cloudBase, fmtDate, fmtTry, getPublicConfig, login, logout, refreshMe, register, remaining, signedIn,
-  type Me, type PublicConfig,
+  cachedMe, cancelCardSubscription, changePassword, checkoutStatus, cloudBase, fmtDate, fmtTry, getBilling, getPublicConfig, login, logout, refreshMe, register, remaining, signedIn,
+  startCardCheckout, updateCard, type BillingInfo, type Me, type PublicConfig,
 } from "../cloud";
 
 const STATUS: Record<Me["status"], string> = { trial: "Deneme", active: "Abone", frozen: "Donduruldu", expired: "Süresi doldu", disabled: "Kapalı" };
 
-/** Planhane hesabı: giriş / kayıt, abonelik durumu, kalan haklar, havale/EFT ile abone olma. */
+/** Planhane hesabı: giriş / kayıt, abonelik durumu, kalan haklar, kartla (otomatik yenilenen) ya da havale/EFT ile abone olma. */
 export function AccountDialog({ onClose, reason }: { onClose: () => void; reason?: string | null }) {
   const [me, setMe] = useState<Me | null>(signedIn() ? cachedMe() : null);
   const [cfg, setCfg] = useState<PublicConfig | null>(null);
@@ -85,7 +85,7 @@ export function AccountDialog({ onClose, reason }: { onClose: () => void; reason
                 <Usage label="Proje üretimi / düzeltme" used={me.used.generate} limit={me.limits.generate} />
                 <Usage label="Gerçekçi render" used={me.used.render} limit={me.limits.render} />
                 <p className="muted small">
-                  {me.status === "trial" ? `Deneme ${fmtDate(me.until)} tarihinde bitiyor.` : `Abonelik ${fmtDate(me.until)} tarihine kadar geçerli. Haklar ${fmtDate(me.periodEnd)} tarihinde yenilenir.`}
+                  {me.status === "trial" ? `Deneme ${fmtDate(me.until)} tarihinde bitiyor.` : liveCard(me) ? `Haklar ${fmtDate(me.periodEnd)} tarihinde yenilenir.` : `Abonelik ${fmtDate(me.until)} tarihine kadar geçerli. Haklar ${fmtDate(me.periodEnd)} tarihinde yenilenir.`}
                   {" "}Hata veren ya da durdurulan üretimler haktan düşmez.
                 </p>
               </>
@@ -94,8 +94,8 @@ export function AccountDialog({ onClose, reason }: { onClose: () => void; reason
                 ? `Üyeliğiniz ${me.frozenAt ? fmtDate(me.frozenAt) + " tarihinde " : ""}donduruldu. Kalan ${Math.ceil((me.frozenLeft ?? 0) / 86_400_000)} gününüz korunuyor; üyelik yeniden açıldığında kaldığı yerden devam eder. Bu sürede projelerinizi açıp dışa aktarabilirsiniz, yeni üretim ve render yapılamaz. Açtırmak için bizimle iletişime geçin.`
                 : me.status === "expired" ? "Aboneliğiniz ya da deneme süreniz bitti. Projeleriniz bu cihazda duruyor; çizimleri açıp dışa aktarabilirsiniz. Yeni üretim için abone olun." : "Hesabınız kapalı. Bizimle iletişime geçin."}</p>
             )}
-            {!showPlans && <button className="link" onClick={() => setShowPlans(true)}>Planlar ve aboneliği uzatma →</button>}
-            {showPlans && cfg && <Subscribe cfg={cfg} me={me} />}
+            {!showPlans && <button className="link" onClick={() => setShowPlans(true)}>{liveCard(me) ? "Kartlı abonelik ve ödeme →" : "Planlar ve aboneliği uzatma →"}</button>}
+            {showPlans && cfg && <Subscribe cfg={cfg} me={me} onMe={setMe} />}
             <details className="small" style={{ marginTop: 10 }}>
               <summary>Parola değiştir</summary>
               <PasswordForm />
@@ -122,18 +122,24 @@ function Usage({ label, used, limit }: { label: string; used: number; limit: num
   );
 }
 
-function Subscribe({ cfg, me }: { cfg: PublicConfig; me: Me }) {
+const liveCard = (me: Me) => {
+  const s = me.billing?.sub;
+  return s && (s.status === "active" || s.status === "unpaid" || s.status === "pending") ? s : null;
+};
+const DAY = 86_400_000;
+
+function Subscribe({ cfg, me, onMe }: { cfg: PublicConfig; me: Me; onMe: (m: Me) => void }) {
+  const card = Boolean(me.billing?.card);
+  const live = liveCard(me);
   const [pick, setPick] = useState(cfg.plans.find((p) => p.highlight)?.id ?? cfg.plans[0]?.id);
-  const [months, setMonths] = useState(1);
-  const [copied, setCopied] = useState(false);
+  const [method, setMethod] = useState<"card" | "havale">(card ? "card" : "havale");
   const plan = cfg.plans.find((p) => p.id === pick);
-  const pay = cfg.payment;
-  const total = plan ? plan.priceTry * months : 0;
-  const msg = `Merhaba, Planhane ${plan?.label} planı için ${months} aylık ${fmtTry(total)} ödeme yaptım. Müşteri no: ${me.ref}, e-posta: ${me.email}`;
-  const copy = async (t: string) => { try { await navigator.clipboard.writeText(t); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* yoksay */ } };
+  if (live) return <CardSubscription cfg={cfg} me={me} onMe={onMe} />;
+  const canceled = me.billing?.sub?.status === "canceled" && me.status === "active";
   return (
     <div className="subscribe">
-      <h3 className="settings-sub">Abone ol / uzat</h3>
+      <h3 className="settings-sub">{me.status === "active" ? "Aboneliği uzat / plan değiştir" : "Abone ol"}</h3>
+      {canceled && <p className="muted small">Kartla otomatik yenileme kapalı. Aboneliğiniz {fmtDate(me.until)} tarihine kadar geçerli.</p>}
       <div className="plans">
         {cfg.plans.map((p) => (
           <label key={p.id} className={`plan ${pick === p.id ? "on" : ""} ${p.highlight ? "hl" : ""}`}>
@@ -144,6 +150,156 @@ function Subscribe({ cfg, me }: { cfg: PublicConfig; me: Me }) {
           </label>
         ))}
       </div>
+      {card && (
+        <div className="seg" style={{ margin: "10px 0" }}>
+          <button className={method === "card" ? "active" : ""} onClick={() => setMethod("card")}>Kartla · her ay otomatik</button>
+          <button className={method === "havale" ? "active" : ""} onClick={() => setMethod("havale")}>Havale / EFT</button>
+        </div>
+      )}
+      {plan && (method === "card" && card ? <CardCheckout plan={plan} onMe={onMe} /> : <Havale cfg={cfg} me={me} planLabel={plan.label} price={plan.priceTry} />)}
+    </div>
+  );
+}
+
+/** Ödeme sayfasını açtıktan sonra sonucu bekler */
+function useCheckoutWatch(onDone: (ok: boolean, message: string) => void) {
+  const [id, setId] = useState<string | null>(null);
+  const cb = useRef(onDone); cb.current = onDone;
+  useEffect(() => {
+    if (!id) return;
+    const started = Date.now();
+    const t = setInterval(async () => {
+      if (Date.now() - started > 35 * 60_000) { clearInterval(t); setId(null); return; }
+      try {
+        const r = await checkoutStatus(id);
+        if (r.status !== "open") { clearInterval(t); setId(null); cb.current(r.status === "done", r.message); }
+      } catch { /* bağlantı kesintisi: sonraki denemede */ }
+    }, 4000);
+    return () => clearInterval(t);
+  }, [id]);
+  return { watching: Boolean(id), watch: setId };
+}
+
+const EMPTY: BillingInfo = { type: "bireysel", name: "", tckn: "", company: "", vkn: "", taxOffice: "", address: "", city: "", phone: "" };
+
+function CardCheckout({ plan, onMe }: { plan: { id: string; label: string; priceTry: number }; onMe: (m: Me) => void }) {
+  const [b, setB] = useState<BillingInfo>(EMPTY);
+  const [accept, setAccept] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const base = cloudBase();
+  const { watching, watch } = useCheckoutWatch(async (ok, message) => {
+    setResult({ ok, message }); setUrl(null);
+    if (ok) { const m = await refreshMe().catch(() => null); if (m) onMe(m); }
+  });
+  useEffect(() => { getBilling().then((r) => setB({ ...EMPTY, ...r.billing } as BillingInfo)).catch(() => {}); }, []);
+  const set = (k: keyof BillingInfo, v: string) => setB({ ...b, [k]: v });
+  const go = async () => {
+    setErr(null); setResult(null); setBusy(true);
+    try { const r = await startCardCheckout(plan.id, b, accept); setUrl(r.url); watch(r.id); window.open(r.url, "_blank", "noopener"); }
+    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  if (result?.ok) return <div className="pay-box"><b>✓ {result.message}</b></div>;
+  return (
+    <div className="pay-box">
+      <b>Kartla abonelik · {plan.label} · {fmtTry(plan.priceTry)} / ay</b>
+      <p className="muted small">İlk ödeme bugün alınır, sonra her ay aynı gün kartınızdan otomatik çekilir. Dilediğiniz zaman bu ekrandan iptal edebilirsiniz; ödediğiniz dönem sonuna kadar kullanmaya devam edersiniz. Kart bilgileriniz Planhane'ye gelmez, iyzico güvenli ödeme sayfasında 3D Secure ile girilir.</p>
+      {result && !result.ok && <div className="error">{result.message || "Ödeme tamamlanmadı."} Yeniden deneyebilirsiniz.</div>}
+      {url ? (
+        <div>
+          <p className="small">Ödeme sayfası yeni pencerede açıldı. Açılmadıysa:</p>
+          <a className="btn primary" href={url} target="_blank" rel="noreferrer">Güvenli ödeme sayfasını aç</a>
+          <p className="muted small">{watching ? "Ödemeyi tamamladığınızda bu ekran kendiliğinden güncellenir…" : ""} <button className="link" onClick={() => { setUrl(null); watch(null); }}>Vazgeç</button></p>
+        </div>
+      ) : (
+        <form className="grid-fields" onSubmit={(e) => { e.preventDefault(); void go(); }}>
+          <div className="seg full">
+            <button type="button" className={b.type === "bireysel" ? "active" : ""} onClick={() => set("type", "bireysel")}>Bireysel fatura</button>
+            <button type="button" className={b.type === "kurumsal" ? "active" : ""} onClick={() => set("type", "kurumsal")}>Kurumsal fatura</button>
+          </div>
+          <label className="field"><span>Ad Soyad</span><input required value={b.name} onChange={(e) => set("name", e.target.value)} autoComplete="name" /></label>
+          <label className="field"><span>Cep telefonu</span><input required value={b.phone} onChange={(e) => set("phone", e.target.value)} autoComplete="tel" inputMode="tel" placeholder="05xx xxx xx xx" /></label>
+          {b.type === "kurumsal" ? (
+            <>
+              <label className="field full"><span>Firma unvanı</span><input required value={b.company} onChange={(e) => set("company", e.target.value)} autoComplete="organization" /></label>
+              <label className="field"><span>Vergi no</span><input required value={b.vkn} onChange={(e) => set("vkn", e.target.value)} inputMode="numeric" maxLength={10} /></label>
+              <label className="field"><span>Vergi dairesi</span><input required value={b.taxOffice} onChange={(e) => set("taxOffice", e.target.value)} /></label>
+            </>
+          ) : (
+            <label className="field"><span>TC kimlik no (isteğe bağlı)</span><input value={b.tckn} onChange={(e) => set("tckn", e.target.value)} inputMode="numeric" maxLength={11} /></label>
+          )}
+          <label className="field"><span>İl</span><input required value={b.city} onChange={(e) => set("city", e.target.value)} autoComplete="address-level1" /></label>
+          <label className="field full"><span>Fatura adresi</span><input required value={b.address} onChange={(e) => set("address", e.target.value)} autoComplete="street-address" /></label>
+          <label className="check full">
+            <input type="checkbox" checked={accept} onChange={(e) => setAccept(e.target.checked)} />
+            <span><a href={`${base}/on-bilgilendirme`} target="_blank" rel="noreferrer">Ön bilgilendirme formunu</a> ve <a href={`${base}/mesafeli-satis`} target="_blank" rel="noreferrer">mesafeli satış sözleşmesini</a> okudum, aylık otomatik ödemeyi onaylıyorum.</span>
+          </label>
+          {err && <div className="error full">{err}</div>}
+          <div className="row end full">
+            <button className="btn primary" type="submit" disabled={busy || !accept}>{busy ? "Hazırlanıyor…" : "Kartla öde"}</button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function CardSubscription({ cfg, me, onMe }: { cfg: PublicConfig; me: Me; onMe: (m: Me) => void }) {
+  const s = liveCard(me)!;
+  const plan = cfg.plans.find((p) => p.id === s.plan);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const { watching, watch } = useCheckoutWatch(async (ok, message) => {
+    setUrl(null); setMsg(ok ? message : message || "Kart güncellenemedi.");
+    const m = await refreshMe().catch(() => null); if (m) onMe(m);
+  });
+  // Sonraki çekim: son ödenen dönemin sonu (bitişten 3 günlük ek süre çıkarılır)
+  const next = me.until - 3 * DAY;
+  const card = async () => {
+    setBusy(true); setMsg(null);
+    try { const r = await updateCard(); setUrl(r.url); watch(r.id); window.open(r.url, "_blank", "noopener"); } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
+  };
+  const cancel = async () => {
+    if (!confirm(`Otomatik yenileme kapatılsın mı? Aboneliğiniz ${fmtDate(me.until)} tarihine kadar açık kalır, sonra kartınızdan çekim yapılmaz.`)) return;
+    setBusy(true); setMsg(null);
+    try { await cancelCardSubscription(); const m = await refreshMe().catch(() => null); if (m) onMe(m); } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="subscribe">
+      <h3 className="settings-sub">Kartla abonelik</h3>
+      <div className="pay-box">
+        <b>{plan?.label ?? s.plan}{plan ? ` · ${fmtTry(plan.priceTry)} / ay` : ""}</b>
+        {s.status === "unpaid" ? (
+          <div className="warn-box" style={{ marginTop: 8 }}>Son aylık ödeme kartınızdan alınamadı. Aboneliğiniz {fmtDate(me.until)} tarihine kadar açık; bu sürede kartınızı güncellerseniz kesinti olmaz.</div>
+        ) : s.status === "pending" ? (
+          <p className="small">Ödemeniz işleniyor. Birkaç dakika içinde burada görünür.</p>
+        ) : (
+          <p className="small">Her ay otomatik yenilenir. Sonraki ödeme: <b>{fmtDate(next)}</b>. Abone olduğunuz tarih: {fmtDate(s.since)}.</p>
+        )}
+        {url && <p className="small"><a className="btn small primary" href={url} target="_blank" rel="noreferrer">Kart sayfasını aç</a> {watching && <span className="muted">İşlem bitince bu ekran güncellenir…</span>}</p>}
+        <div className="row" style={{ gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+          <button className={`btn small ${s.status === "unpaid" ? "primary" : ""}`} disabled={busy} onClick={card}>Kartı değiştir</button>
+          <button className="btn small ghost" disabled={busy} onClick={cancel}>Otomatik yenilemeyi iptal et</button>
+        </div>
+        {msg && <p className="small">{msg}</p>}
+        <p className="muted small">Plan değiştirmek için önce otomatik yenilemeyi iptal edin; mevcut dönem bitince ya da hemen yeni planla abone olabilirsiniz. Faturanız ödeme sonrası e-postanıza gönderilir.</p>
+      </div>
+    </div>
+  );
+}
+
+function Havale({ cfg, me, planLabel, price }: { cfg: PublicConfig; me: Me; planLabel: string; price: number }) {
+  const [months, setMonths] = useState(1);
+  const [copied, setCopied] = useState(false);
+  const pay = cfg.payment;
+  const total = price * months;
+  const msg = `Merhaba, Planhane ${planLabel} planı için ${months} aylık ${fmtTry(total)} ödeme yaptım. Müşteri no: ${me.ref}, e-posta: ${me.email}`;
+  const copy = async (t: string) => { try { await navigator.clipboard.writeText(t); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* yoksay */ } };
+  return (
+    <>
       <div className="row" style={{ gap: 10, flexWrap: "wrap", margin: "8px 0" }}>
         <label className="small">Süre{" "}
           <select value={months} onChange={(e) => setMonths(Number(e.target.value))}>
@@ -176,7 +332,7 @@ function Subscribe({ cfg, me }: { cfg: PublicConfig; me: Me }) {
         )}
         <p className="muted small">Fatura bilgileriniz için dekontla birlikte firma unvanı ve vergi numaranızı iletin.</p>
       </div>
-    </div>
+    </>
   );
 }
 

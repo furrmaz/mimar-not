@@ -92,6 +92,18 @@ Windows, Android ve web paneli `https://planhane.com.tr` sunucusuna bağlı olar
 
 Panelin üst kısmında bu ayki tahsilat, Claude/render maliyeti, ortalama üretim maliyeti ve kaba kâr görünür. İlk haftalarda **ortalama üretim maliyetine** bakıp plan haklarını gerekirse ayarlayın.
 
+### Kartla otomatik abonelik (iyzico)
+
+Havale/EFT'ye ek olarak abone kartıyla aylık otomatik ödeme yapabilir. Kart bilgisi sunucumuza hiç gelmez; iyzico'nun sayfasında girilir, iyzico saklar ve her ay kendisi çeker.
+
+1. iyzico'ya üye işyeri başvurusu yapın, panelde **Eklentiler → Abonelik** ürününü açın (ilk 3 ay ücretsiz, sonra aylık ücretli).
+2. `/admin` → **Ayarlar → Kartla otomatik abonelik**: API anahtarı, gizli anahtar ve üye işyeri no girin. Önce **Ortam: Deneme (sandbox)** seçip sandbox-merchant.iyzipay.com anahtarlarıyla deneyin, **iyzico'yu dene** ile bağlantıyı kontrol edin.
+3. iyzico panelinde bildirim (webhook) adresi olarak `https://planhane.com.tr/api/billing/iyzico/webhook` yazın. İmza doğrulamasını (X-IYZ-SIGNATURE-V3) iyzico'dan açtırın.
+4. iyzico'daki ürün ve ödeme planlarını elle açmanız gerekmez: ilk abonelikte Planhane planları için otomatik açılır. Fiyat değiştirirseniz yeni ödeme planı açılır; mevcut aboneler eski fiyattan devam eder.
+5. Anahtarlar girildiği anda abonelerin **Hesap → Abone ol** ekranında "Kartla · her ay otomatik" seçeneği çıkar. Geçici olarak kapatmak için **Abonelere kartla ödeme: Gizle**.
+
+İşleyiş: ödeme başarılı olunca abonelik kendiliğinden açılır; her ay iyzico ödemeyi bildirdikçe süre uzar ve haklar yenilenir. Bildirim kaçarsa sunucu 6 saatte bir iyzico'dan durumu okur. Kart çekilemezse abonelik 3 gün daha açık kalır, abone uygulamada **Kartı değiştir** diyebilir; yönetim panelinde uyarı çıkar. Abone **Otomatik yenilemeyi iptal et** derse ödediği dönem sonuna kadar kullanır. Kullanıcı ayrıntısında kartlı aboneliğin durumu, **iyzico'dan eşitle** ve **Otomatik yenilemeyi iptal et** düğmeleri, fatura bilgileri ve son bildirimler görünür. Kartlı ödemeler ödeme listesinde 💳 ile işaretlenir. Faturayı (e-Arşiv) şimdilik ödeme listesinden muhasebenize işleyin.
+
 ## 5. Fiyatlar ve maliyet
 
 Varsayılan planlar:

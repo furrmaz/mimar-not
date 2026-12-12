@@ -42,7 +42,11 @@ export interface Me {
   /** Yalnız dondurulmuş üyelikte: dondurma anı ve korunan kalan süre (ms) */
   frozenAt?: number;
   frozenLeft?: number;
+  /** Kartla otomatik abonelik: card → sunucuda kartla ödeme açık mı; sub → son kartlı abonelik */
+  billing?: { card: boolean; sub: { status: CardStatus; plan: string; since: number; canceledAt: number | null } | null };
 }
+export type CardStatus = "pending" | "active" | "unpaid" | "canceled" | "expired";
+export interface BillingInfo { type: "bireysel" | "kurumsal"; name: string; tckn: string; company: string; vkn: string; taxOffice: string; address: string; city: string; phone: string }
 export interface Plan { id: string; label: string; priceTry: number; generate: number; render: number; features: string[]; highlight?: boolean }
 export interface PublicConfig {
   plans: Plan[];
@@ -184,3 +188,12 @@ export const getPublicShare = (token: string) => req<PublicShare>(`/api/public/s
 export const postShareComment = (token: string, name: string, text: string, pin?: SharePin | null) => req<{ comments: ShareComment[] }>(`/api/public/share/${token}/comments`, { method: "POST", json: { name, text, pin: pin ?? undefined } }).then((r) => r.comments);
 /** Müşteriye gönderilecek adres (web uygulaması salt okunur görünümde açılır). */
 export const shareUrl = (token: string) => `${cloudBase().replace(/\/$/, "")}/app/?p=${token}`;
+
+// ---------- kartla otomatik abonelik ----------
+export const getBilling = () => req<NonNullable<Me["billing"]> & { billing: Partial<BillingInfo> }>("/api/billing");
+/** Ödeme sayfasının adresini döndürür; kart bilgisi uygulamaya hiç girilmez (iyzico sayfasında girilir) */
+export const startCardCheckout = (plan: string, billing: BillingInfo, accept: boolean) =>
+  req<{ url: string; id: string }>("/api/billing/checkout", { method: "POST", json: { plan, billing, accept } });
+export const checkoutStatus = (id: string) => req<{ status: "open" | "done" | "failed"; message: string }>(`/api/billing/checkout/${encodeURIComponent(id)}`);
+export const updateCard = () => req<{ url: string; id: string }>("/api/billing/card", { method: "POST", json: {} });
+export const cancelCardSubscription = async () => { const r = await req<{ ok: boolean; until: number }>("/api/billing/cancel", { method: "POST", json: {} }); await refreshMe().catch(() => {}); return r; };
