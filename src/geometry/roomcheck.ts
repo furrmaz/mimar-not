@@ -1,4 +1,4 @@
-// Asgari mahal ölçüleri ön kontrolü (Planlı Alanlar İmar Yönetmeliği md. 29 esas alınarak sadeleştirilmiş).
+// Asgari mahal ölçüleri ön kontrolü (Planlı Alanlar İmar Yönetmeliği md. 29 esas alınarak sadeleştirilmiş; hol ve koridor ≥ 1,20 m).
 import type { BuildingLayout, PlacedRoom } from "./layout";
 import { floorFootprintArea } from "./massing";
 
@@ -22,8 +22,8 @@ const RULES: Partial<Record<PlacedRoom["type"], Rule>> = {
   mutfak: { area: 5, side: 1.5, label: "Mutfak" },
   banyo: { area: 3, side: 1.5, label: "Banyo" },
   wc: { area: 1.2, side: 0.9, label: "WC" },
-  hol: { side: 1.1, label: "Hol / koridor" },
-  koridor: { side: 1.1, label: "Hol / koridor" },
+  hol: { side: 1.2, label: "Hol / koridor" },
+  koridor: { side: 1.2, label: "Hol / koridor" },
   antre: { side: 1.1, label: "Giriş holü" },
 };
 
@@ -33,7 +33,8 @@ export function roomChecks(L: BuildingLayout): RoomIssue[] {
   const out: RoomIssue[] = [];
   for (const fl of L.floors)
     for (const r of fl.rooms) {
-      const rule = RULES[r.type];
+      // "Geçiş (Oda)" şeridi odanın parçasıdır (aralarında duvar yok), koridor sayılmaz
+      const rule = r.type === "koridor" && r.name.startsWith("Geçiş") ? undefined : RULES[r.type];
       const room = r.unit ? `${r.unit} · ${r.name}` : r.name;
       const area = r.rect.w * r.rect.h;
       const side = Math.min(r.rect.w, r.rect.h);

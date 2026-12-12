@@ -5,7 +5,7 @@
 
 import { lotBelowRoad, siteSlope, type Adjacency, type DesignOptions, type Program, type Room, type RoomType, type Zone } from "../shared/schema";
 import type { ApFloor, UnitSlot } from "./blocks";
-import { legacyStairInfo, stairCalc, type StairInfo } from "./stair";
+import { commonStairLength, legacyStairInfo, stairCalc, type StairInfo } from "./stair";
 import { applyMassing, effectiveMassing, type CarvedKind, type MassFeature, type OpenEdge, type Side } from "./massing";
 import { furnitureKey, roomSig, type Furniture } from "./furniture";
 
@@ -955,7 +955,8 @@ function makeOpenings(rooms: PlacedRoom[], ctx: Ctx, id: (p: string) => string):
     const dw = doorWidth(r);
     if (r.type === "garaj") continue; // garaj kapısı dış cepheden
     if (r.type === "giyinme" || (r.type === "banyo" && /ebeveyn/i.test(r.name))) continue; // ebeveyn odasından girilir
-    if (hi - lo < dw + 0.3) continue;
+    // dar "Geçiş" şeridi (≈ 1.1 m) yalnız kapı içindir: kenar payı aranmaz
+    if (hi - lo < dw + (r.type === "koridor" && r.name.startsWith("Geçiş") ? 0.1 : 0.3)) continue;
     // Kapıyı odanın köşesine yakın koy (mobilya için duvar bırak)
     const center = hi - lo > dw + 1.2 ? lo + 0.15 + dw / 2 + 0.1 : (lo + hi) / 2;
     ops.push({
@@ -1226,8 +1227,10 @@ function apartmentLayout(program: Program, design: DesignOptions): BuildingLayou
     const m = /(\d+)\s*(araç|araba|otomobil)/i.exec(`${r.name} ${r.note}`);
     return { name: r.name, area: r.area, cars: Math.max(1, Math.min(6, m ? +m[1] : Math.round(r.area / 12.5))) };
   });
-  const stairW = round2(Math.min(4.2, Math.max(3.2, W * 0.16)));
   const elevW = floorsIn.length > 2 ? ELEV_W : 0;
+  // PAİY md. 31: asansörsüz binada rıht ≤ 16 cm, asansörlüde ≤ 18 cm; basamak ≥ 27 cm; sahanlık ≥ 1,20 m
+  const maxRiser = elevW ? 0.18 : 0.16;
+  const stairW = round2(Math.min(Math.max(4.2, commonStairLength(H, maxRiser)), Math.max(commonStairLength(H, maxRiser), W * 0.16)));
   // Asansörlü çekirdek: merdiven önünde sahanlık, asansör sahanlığa açılır, arkasından geçiş
   const coreH = elevW ? CORE_H_ELEV : CORE_H;
   const coreStart = elevW ? stairW + LOBBY + elevW : stairW;
@@ -1446,7 +1449,7 @@ function apartmentLayout(program: Program, design: DesignOptions): BuildingLayou
   return {
     W, D, H, slab: SLAB, extWall: EXT, intWall: INT, roof: program.roof, stair, hallBand,
     floors, cutX, totalHeight: (topFloor + 1) * H, roofHeight: program.roof === "duz" ? 0.9 : round2(Math.min(W, D) * 0.5 * 0.4 + 0.3),
-    variant, parking, elevator, apartment: true, stairInfo: legacyStairInfo(stair, H),
+    variant, parking, elevator, apartment: true, stairInfo: legacyStairInfo(stair, H, { maxRiser, minLanding: 1.2 }),
     ...(ckOk && insetOf(topLevelIn) > 0 ? { massing: { features: ["cekme_kat"] as MassFeature[], notes: [] } }
       : wantCk ? { massing: { features: [] as MassFeature[], notes: [splits.has(topLevelIn) ? "Çekme kat düz çatılı, en az iki katlı ve yeterince derin bloklarda uygulanır." : "Çekme kat: en üst kat dubleks üst katı olduğu için uygulanmadı; en üst katı ayrı dairelerle programlayın."] } } : {}),
   };

@@ -580,6 +580,11 @@ table.takeoff td.num { white-space: nowrap; }
 .audit-list li.loc { cursor: pointer; }
 .audit-list li.loc:hover { background: var(--line-soft); }
 .audit-list .sev { flex: none; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; text-transform: uppercase; }
+.audit-list .ref { color: var(--muted); font-size: 11px; }
+.audit-facts dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 6px 0 0; font-size: 13px; }
+.audit-facts dt { color: var(--muted); }
+.audit-facts dd { margin: 0; font-weight: 600; }
+.audit-facts dd.bad { color: #ef4444; }
 .sev.hata { background: #fde2e1; color: #a61b1b; }
 .sev.uyari { background: #fff1d6; color: #8a5300; }
 .sev.oneri { background: #e6eef8; color: #2d5a8a; }
