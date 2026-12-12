@@ -114,8 +114,8 @@ function zoningMulti(p: Program, L: BuildingLayout): ZoningResult {
     chk("Ön bahçe mesafesi", actual.front, setbacks.front, " m", false),
     chk("Yan bahçe mesafesi", actual.side, setbacks.side, " m", false),
     chk("Arka bahçe mesafesi", actual.rear, setbacks.rear, " m", false),
-    chk("Bloklar arası mesafe", minGap, gap, " m", false),
   ];
+  if (blocks.length > 1) checks.push(chk("Bloklar arası mesafe", minGap, gap, " m", false));
   return { siteArea, footprintArea, grossTotal, taks, kaks, setbacks, building: { x: sel?.x ?? 0, y: sel?.y ?? 0 }, actual, height, checks, blocks };
 }
 
@@ -173,11 +173,7 @@ export function zoningCheck(p: Program, L: BuildingLayout): ZoningResult {
     const edge = Math.min(...cant.filter((c) => c.side !== "front").map((c) => (c.side === "back" ? actual.rear : actual.side)));
     if (Number.isFinite(edge)) checks.push(chk("Çıkma – parsel sınırı (md. 41)", edge, 3, " m", false));
   }
-  // Otopark Yönetmeliği: konutta her bağımsız bölüm için en az 1 araç (açık otopark ya da kapalı garaj)
-  if (!L.apartment) {
-    const cars = L.parking.reduce((t, q) => t + q.cars, 0) + L.floors.reduce((t, f) => t + f.rooms.filter((r) => r.type === "garaj").length, 0);
-    checks.push({ label: "Otopark (Otopark Yönetmeliği)", value: `${cars} araç`, limit: "≥ 1 araç", ok: cars >= 1 });
-  }
+  // Otopark ihtiyacı daire büyüklüğüne göre regulation.ts'de denetlenir
   return { siteArea, footprintArea, grossTotal, taks, kaks, setbacks, building: { x, y }, actual, height, checks };
 }
 

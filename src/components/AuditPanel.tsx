@@ -16,9 +16,21 @@ export function AuditPanel({ audit, onLocate }: { audit: AuditResult; onLocate: 
           {audit.tips ? ` · ${audit.tips} öneri` : ""}
         </span>
       </div>
+      {audit.facts && (
+        <section className="card audit-facts">
+          <h3>Yönetmelik özeti</h3>
+          <dl>
+            <dt>Bağımsız bölüm</dt><dd>{audit.facts.dwellings} daire</dd>
+            <dt>Kat adedi (bodrum dahil)</dt><dd>{audit.facts.floors}</dd>
+            <dt>Yapı yüksekliği ≈</dt><dd>{audit.facts.buildingHeight.toFixed(2).replace(".", ",")} m</dd>
+            <dt>Otopark (var / gereken)</dt><dd className={audit.facts.parkingHave < audit.facts.parkingNeed ? "bad" : ""}>{audit.facts.parkingHave} / {audit.facts.parkingNeed} araç</dd>
+            <dt>Sığınak (var / gereken)</dt><dd className={audit.facts.shelterNeed && audit.facts.shelterHave < audit.facts.shelterNeed ? "bad" : ""}>{audit.facts.shelterNeed ? `${Math.round(audit.facts.shelterHave)} / ${audit.facts.shelterNeed} m²` : "gerekmiyor"}</dd>
+          </dl>
+        </section>
+      )}
       <p className="muted small">
-        İmar, asgari mahal ölçüleri, gün ışığı (pencere ≥ taban alanının 1/8'i), merdiven, tesisat, iç mekân ergonomisi ve müşteri istekleri birlikte denetlenir.
-        Yeri belli maddeye tıklayın: kat planı açılır ve yeri işaretlenir. Avan proje ön kontrolüdür; kesin değerlendirme ilgili yönetmelik ve plan notlarıyla yapılır.
+        İmar, yönetmelik (asansör, sığınak, otopark, yangın kaçışı), asgari mahal ölçüleri, gün ışığı (pencere ≥ taban alanının 1/8'i), merdiven, tesisat, iç mekân ergonomisi ve müşteri istekleri birlikte denetlenir.
+        Yeri belli maddeye tıklayın: kat planı açılır ve yeri işaretlenir. Avan proje ön kontrolüdür; Planlı Alanlar İmar Yönetmeliği, Otopark, Sığınak ve Yangın yönetmeliklerinin Aralık 2026 metinleri esas alınır. Belediye imar yönetmeliği ve plan notları daha ağır kural getirebilir.
       </p>
       <label className="check small" style={{ margin: "6px 0 12px", display: "inline-flex", gap: 6 }}>
         <input type="checkbox" checked={tips} onChange={(e) => setTips(e.target.checked)} /> Önerileri de göster ({audit.tips})
@@ -33,7 +45,7 @@ export function AuditPanel({ audit, onLocate }: { audit: AuditResult; onLocate: 
               {list.map((it) => (
                 <li key={it.id} className={it.at ? "loc" : ""} onClick={() => it.at && onLocate(it)} title={it.at ? "Planda göster" : undefined}>
                   <span className={`sev ${it.severity}`}>{SEV[it.severity]}</span>
-                  <span>{it.text}</span>
+                  <span>{it.text}{it.ref && <> <span className="ref">{it.ref}</span></>}</span>
                   {it.floor && <span className="where">{it.floor}{it.at ? " ⌖" : ""}</span>}
                 </li>
               ))}

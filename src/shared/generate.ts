@@ -125,15 +125,14 @@ export async function generateWithClaude(client: Anthropic, body: GenerateReques
       const tu = msg.content.find((c) => c.type === "tool_use");
       raw = tu && "input" in tu ? tu.input : msg.content.map((c) => (c.type === "text" ? c.text : "")).join("");
       if (raw && typeof raw === "object") {
-        const r = ProgramWireSchema.safeParse(fillDefaults(structuredClone(raw)));
-        if (r.success) wire = r.data;
-        else parseError = r.error.issues.slice(0, 4).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+        const r = parseWire(raw);
+        if ("wire" in r) wire = r.wire;
+        else parseError = r.error;
       }
     }
     if (!wire && parseError) throw new GenerateError(502, `Yapay zekâ yanıtı bina programı şemasına uymadı (${parseError}). Tekrar deneyin.`, raw);
     if (!wire) throw new GenerateError(502, "Modelden geçerli bir bina programı alınamadı.", raw);
-    const fixed = sanitize(normalizeProgram(wire));
-    const warnings = repairProgram(fixed);
+    const { program: fixed, warnings } = finalizeWire(wire);
     return { program: fixed, warnings, raw, usage: msg.usage, model: msg.model };
   } catch (err) {
     if (err instanceof GenerateError) throw err;
@@ -146,12 +145,41 @@ export async function generateWithClaude(client: Anthropic, body: GenerateReques
   }
 }
 
+/** Araç (talimatlı) modundaki ham yanıtı eksiklerini tamamlayıp şemaya göre doğrular. */
+export function parseWire(raw: unknown): { wire: ProgramWire } | { error: string } {
+  const r = ProgramWireSchema.safeParse(fillDefaults(structuredClone(raw)));
+  if (r.success) return { wire: r.data };
+  return { error: r.error.issues.slice(0, 4).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
+}
+
+/** Doğrulanmış yanıtı uygulamanın kullandığı programa çevirir: tipleri düzeltir, sayıları sınırlar, blokları onarır. */
+export function finalizeWire(wire: ProgramWire): { program: Program; warnings: string[] } {
+  const program = sanitize(normalizeProgram(wire));
+  const warnings = repairProgram(program);
+  return { program, warnings };
+}
+
+/** "12,5", "12.5 m²", "≈ 30" gibi metinleri sayıya çevirir; çevrilemezse değeri olduğu gibi bırakır. */
+function toNum(v: unknown, nullable = false): unknown {
+  if (typeof v === "number") return v;
+  if (v == null || v === "") return nullable ? null : v;
+  if (typeof v !== "string") return v;
+  const m = /-?\d+(?:[.,]\d+)?/.exec(v);
+  if (!m) return nullable ? null : v;
+  return Number(m[0].replace(",", "."));
+}
+
 /** Talimatlı modda eksik bırakılabilecek alanları doldurur (şema doğrulamasından önce). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function fillDefaults(o: any) {
   if (!o || typeof o !== "object") return o;
-  const room = (r: any) => ({ note: "", ...r });
-  o.blockSpacing ??= null;
+  const room = (r: any) => ({ ...r, area: toNum(r?.area), note: typeof r?.note === "string" ? r.note : "" });
+  if (o.site && typeof o.site === "object") for (const k of ["width", "depth"]) o.site[k] = toNum(o.site[k]);
+  if (o.site && typeof o.site === "object") for (const k of ["slope", "lotBelowRoad"]) if (k in o.site) o.site[k] = toNum(o.site[k], true);
+  if (o.footprint && typeof o.footprint === "object") for (const k of ["width", "depth"]) o.footprint[k] = toNum(o.footprint[k]);
+  if (o.zoning && typeof o.zoning === "object") for (const k of ["taks", "kaks", "maxFloors", "hmax", "frontSetback", "sideSetback", "rearSetback"]) o.zoning[k] = toNum(o.zoning[k], true);
+  o.floorHeight = toNum(o.floorHeight);
+  o.blockSpacing = toNum(o.blockSpacing, true);
   o.adjacencies ??= [];
   o.assumptions ??= [];
   o.openQuestions ??= [];
@@ -160,9 +188,9 @@ function fillDefaults(o: any) {
   o.massing = { features: [], cantilever: 1.5, terraceDepth: 2.6, notchDepth: 2.6, rationale: "", ...(o.massing ?? {}) };
   o.facade = { wallColor: "", accentColor: "", frameColor: "", roofColor: "", windowStyle: "kare", accentPlacement: "zemin", balconyRail: "metal", shutters: false, cornice: false, details: [], ...(o.facade ?? {}) };
   if (Array.isArray(o.requirements)) o.requirements = o.requirements.map((r: any) => (typeof r === "string" ? { text: r, source: "not", status: "kismen", how: "" } : { source: "not", status: "kismen", how: "", ...r }));
-  if (Array.isArray(o.floors)) o.floors = o.floors.map((f: any) => ({ ...f, rooms: (f?.rooms ?? []).map(room) }));
+  if (Array.isArray(o.floors)) o.floors = o.floors.map((f: any) => ({ ...f, level: toNum(f?.level), rooms: (f?.rooms ?? []).map(room) }));
   if (Array.isArray(o.unitTypes)) o.unitTypes = o.unitTypes.map((u: any) => ({ duplex: false, ...u, rooms: (u?.rooms ?? []).map((r: any) => ({ upper: false, ...room(r) })) }));
-  if (Array.isArray(o.blocks)) o.blocks = o.blocks.map((b: any) => ({ sameAs: "", ...b, floors: (b?.floors ?? []).map((f: any) => ({ units: [], ...f, rooms: (f?.rooms ?? []).map(room) })) }));
+  if (Array.isArray(o.blocks)) o.blocks = o.blocks.map((b: any) => ({ sameAs: "", ...b, footprint: { width: toNum(b?.footprint?.width), depth: toNum(b?.footprint?.depth) }, floors: (b?.floors ?? []).map((f: any) => ({ units: [], ...f, level: toNum(f?.level), rooms: (f?.rooms ?? []).map(room) })) }));
   if (Array.isArray(o.adjacencies)) o.adjacencies = o.adjacencies.map((a: any) => ({ reason: "", ...a }));
   return o;
 }

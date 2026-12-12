@@ -3,6 +3,7 @@
 // bahçeye çıkış yok, zemin kat balkonu/verandası havada ve korkuluksuz, arsa dört yanı istinat duvarlı çukur,
 // şerit odalar (0.6–0.9 m WC/kiler/depo, 1.2 × 8 m banyolar), 8.5 m merdiven odası, mutfak–yemek arası kapalı,
 // 1.00–1.06 m korkuluklar, pencere alanı < 1/8, çatı feneri kapalı döşeme üstünde, havuz suyu deck üstünde, otopark yok.
+import { regulationChecks } from "../src/geometry/regulation";
 import * as THREE from "three";
 import { buildLayout, siteLevels } from "../src/geometry/layout";
 import { buildModel, RAIL_H } from "../src/geometry/model3d";
@@ -85,8 +86,8 @@ const cx = st.x + st.w / 2, cz = st.y + st.h / 2;
 ok(roof.length > 1 && !roof.some((b) => b.min.x < cx && b.max.x > cx && b.min.z < cz && b.max.z > cz), "Çatı fenerinin altında döşeme boşluğu var");
 const water = named("Su")[0], rim = named("Havuz kenarı");
 ok(water && rim.length === 4 && water.max.y < Math.min(...rim.map((b) => b.max.y)), "Havuz suyu kenar taşının altında");
-const park = z.checks.find((c) => /Otopark/.test(c.label));
-ok(park && park.ok === false, "Programda otopark yoksa imar denetimi uyarıyor");
+const park = regulationChecks(VILLA_PROGRAM, L).items.find((i) => i.rule === "otopark");
+ok(park && park.severity !== "oneri", "Programda otopark yoksa yönetmelik denetimi uyarıyor");
 
 console.log(failures ? `\n${failures} sorun` : "\nTümü geçti");
 process.exit(failures ? 1 : 0);

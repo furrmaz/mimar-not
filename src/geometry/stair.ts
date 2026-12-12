@@ -19,8 +19,8 @@ export interface StairInfo {
 const GAP = 0.1;
 
 /** Kat yüksekliğinden rıht/basamak hesabı (2r + b ≈ 63 cm, rıht ≤ 18 cm). */
-export function stairCalc(H: number) {
-  const risers = Math.max(4, Math.ceil(H / 0.18 - 1e-6));
+export function stairCalc(H: number, maxRiser = 0.18) {
+  const risers = Math.max(4, Math.ceil(H / maxRiser - 1e-6));
   const riser = H / risers;
   const tread = Math.round(Math.min(0.3, Math.max(0.26, 0.63 - 2 * riser)) * 100) / 100;
   const n1 = Math.ceil(risers / 2);
@@ -55,13 +55,27 @@ export interface StairGeom {
 }
 
 /** Hol bandındaki eski tip merdiven (sahanlık x = st.x tarafında) için bilgi. */
-export function legacyStairInfo(st: Rect, H: number): StairInfo {
-  const c = stairCalc(H);
+export function legacyStairInfo(st: Rect, H: number, opts: { maxRiser?: number; minLanding?: number } = {}): StairInfo {
+  const c = stairCalc(H, opts.maxRiser);
   const flightW = (st.h - GAP) / 2;
-  const landing = Math.min(1.1, st.w * 0.35);
   const n1 = Math.ceil(c.risers / 2);
+  if (opts.minLanding) {
+    // ortak merdiven (PAİY md. 31): basamak 2a + b = 60–64 cm ve ≥ 27 cm; sahanlık ≥ kol genişliği ölçüsü, artan boy sahanlığa
+    const ideal = Math.max(0.27, Math.min(0.3, 0.63 - 2 * c.riser));
+    const tread = Math.min(ideal, (st.w - opts.minLanding) / Math.max(1, n1 - 1));
+    return { axis: "x", sign: -1, risers: c.risers, riser: c.riser, tread, flightW, landing: st.w - tread * Math.max(1, n1 - 1) };
+  }
+  const landing = Math.min(1.1, st.w * 0.35);
   const tread = Math.min(0.32, (st.w - landing) / Math.max(1, n1 - 1));
   return { axis: "x", sign: -1, risers: c.risers, riser: c.riser, tread, flightW, landing };
+}
+
+/** Apartman ortak merdiveni için gereken merdiven boyu (koşu yönü): basamaklar ≥ 27 cm + sahanlık ≥ 1,20 m. */
+export function commonStairLength(H: number, maxRiser = 0.18, landing = 1.25) {
+  const c = stairCalc(H, maxRiser);
+  const n1 = Math.ceil(c.risers / 2);
+  const tread = Math.max(0.27, Math.min(0.3, 0.63 - 2 * c.riser));
+  return Math.round(((n1 - 1) * tread + landing) * 100) / 100;
 }
 
 export function stairGeom(st: Rect, info: StairInfo, H: number): StairGeom {

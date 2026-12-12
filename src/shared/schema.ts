@@ -260,10 +260,28 @@ const TYPE_ZONE: Partial<Record<RoomType, Zone>> = {
   wc: "servis", depo: "servis", kiler: "servis", camasir: "servis", garaj: "servis", teknik: "servis", diger: "servis",
   hol: "sirkulasyon", antre: "sirkulasyon", koridor: "sirkulasyon", balkon: "dis", teras: "dis",
 };
+const asciiTr = (v: unknown) => String(v ?? "").toLocaleLowerCase("tr").replace(/ı/g, "i").replace(/ç/g, "c").replace(/ş/g, "s").replace(/ğ/g, "g").replace(/ü/g, "u").replace(/ö/g, "o").replace(/â/g, "a").trim();
+/** Serbest metinden oda tipi tahmini (ör. "Yatak Odası", "Tuvalet", "Amerikan mutfak"); sıra önemlidir. */
+const TYPE_HINTS: [RegExp, RoomType][] = [
+  [/spor salonu|fitness|sinema|hobi|oyun odasi|toplanti salonu|dugun salonu|sergi salonu|siginak/, "diger"],
+  [/ebeveyn|master/, "ebeveyn"], [/giyinme|vestiyer odasi|walk.?in/, "giyinme"], [/cocuk|bebek|genc odasi/, "cocuk"], [/misafir odasi|misafir yatak/, "misafir"],
+  [/yatak|uyku/, "yatak"], [/banyo|dus\b|dus odasi/, "banyo"], [/\bwc\b|tuvalet|lavabo/, "wc"], [/mutfak|kitchen/, "mutfak"], [/yemek/, "yemek"],
+  [/salon|oturma|yasam alani|living/, "salon"], [/calisma|kutuphane|study/, "calisma"], [/kiler/, "kiler"], [/camasir/, "camasir"],
+  [/garaj|kapali otopark/, "garaj"], [/teknik|kazan|jenerator|hidrofor/, "teknik"], [/depo|ardiye/, "depo"], [/antre|giris holu|giris|vestiyer/, "antre"],
+  [/koridor/, "koridor"], [/\bhol\b|hole|sahanlik/, "hol"], [/balkon/, "balkon"], [/teras|veranda/, "teras"], [/ofis|buro|toplanti|yonetici/, "ofis"],
+  [/dukkan|magaza|market|showroom|isyeri/, "magaza"],
+];
+export function guessRoomType(text: string): RoomType | null {
+  const t = asciiTr(text);
+  for (const [re, type] of TYPE_HINTS) if (re.test(t)) return type;
+  return null;
+}
 function fixRoom<T extends { name: string; type: string; zone: string }>(r: T): T & { type: RoomType; zone: Zone } {
-  const t = String(r.type ?? "").toLocaleLowerCase("tr").replace(/ı/g, "i").replace(/ç/g, "c").replace(/ş/g, "s").replace(/ğ/g, "g").replace(/ü/g, "u").replace(/ö/g, "o").trim();
-  const type = (RoomType.options as string[]).includes(t) ? (t as RoomType) : "diger";
-  const zone = (Zone.options as string[]).includes(String(r.zone)) ? (r.zone as Zone) : TYPE_ZONE[type] ?? "servis";
+  const t = asciiTr(r.type);
+  // Bilinmeyen tip: önce tip metninden, sonra oda adından tahmin et (ör. type "Yatak Odası" → yatak)
+  const type = (RoomType.options as string[]).includes(t) ? (t as RoomType) : guessRoomType(t) ?? guessRoomType(r.name) ?? "diger";
+  const z = asciiTr(r.zone).replace(/[\s-]+/g, "_");
+  const zone = (Zone.options as string[]).includes(z) ? (z as Zone) : z === "dis_mekan" ? "dis" : TYPE_ZONE[type] ?? "servis";
   return { ...r, type, zone };
 }
 /** Claude'un serbest metin oda tiplerini şemadaki değerlere çevirir. */
