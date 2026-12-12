@@ -1,4 +1,5 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { dxfToImage, pdfToImages } from "../planimport";
 import { BUILDING_KINDS, STYLES, isAutoStyle, shrinkImage, type Brief } from "../brief";
 
 type NumKey = "siteWidth" | "siteDepth" | "footprintWidth" | "footprintDepth" | "floors" | "blockCount" | "unitsPerFloor" | "taks" | "kaks" | "hmax" | "frontSetback" | "sideSetback" | "rearSetback";
@@ -29,23 +30,36 @@ export function BriefPanel({ brief, images, onBrief, onImages, onError }: {
   onError: (m: string) => void;
 }) {
   const file = useRef<HTMLInputElement>(null);
+  const [reading, setReading] = useState(false);
   const set = <K extends keyof Brief>(k: K, v: Brief[K]) => onBrief({ ...brief, [k]: v });
   const filled = Object.values(brief).filter((v) => v !== undefined && v !== "" && !isAutoStyle(v)).length;
   const addFiles = async (files: FileList | null) => {
     if (!files) return;
     const list = [...images];
-    for (const f of Array.from(files)) {
-      if (list.length >= MAX_IMG) { onError(`En fazla ${MAX_IMG} görsel eklenebilir.`); break; }
-      if (!f.type.startsWith("image/")) continue;
-      try { list.push(await shrinkImage(f)); } catch { onError(`${f.name} okunamadı.`); }
-    }
+    setReading(true);
+    try {
+      for (const f of Array.from(files)) {
+        if (list.length >= MAX_IMG) { onError(`En fazla ${MAX_IMG} görsel eklenebilir.`); break; }
+        const name = f.name.toLowerCase();
+        try {
+          if (f.type === "application/pdf" || name.endsWith(".pdf")) {
+            // PDF: ilk sayfalar görsele çevrilir (mevcut plan, rölöve, imar durumu)
+            const pages = await pdfToImages(f, Math.min(3, MAX_IMG - list.length));
+            list.push(...pages);
+          } else if (name.endsWith(".dxf")) {
+            const r = dxfToImage(await f.text());
+            list.push(r.image);
+          } else if (f.type.startsWith("image/")) list.push(await shrinkImage(f));
+        } catch (e) { onError(`${f.name} okunamadı${(e as Error)?.message ? ": " + (e as Error).message : "."}`); }
+      }
+    } finally { setReading(false); }
     onImages(list);
   };
   return (
     <>
     <div className="refs refs-top">
       <div className="small"><b>Görseller</b> <span className="muted">(en fazla {MAX_IMG})</span></div>
-      <div className="muted small">Referans cephe fotoğrafı, el eskizi / kroki, el yazısı not ya da imar durumu ekleyebilirsiniz. Planhane her görselin ne olduğunu anlar: cepheyi renk ve biçimiyle aynen alır, eskizden odaları ve ölçüleri, imar belgesinden değerleri okur. Görselle tek başına da proje üretebilirsiniz.</div>
+      <div className="muted small">Referans cephe fotoğrafı, el eskizi / kroki, el yazısı not, imar durumu ya da <b>mevcut plan (PDF, DXF, fotoğraf)</b> ekleyebilirsiniz. Planhane her görselin ne olduğunu anlar: cepheyi renk ve biçimiyle aynen alır, mevcut plandan odaları, ölçüleri ve kat düzenini, imar belgesinden değerleri okur. Görselle tek başına da proje üretebilirsiniz; sonra plana not bırakıp düzelttirebilirsiniz.</div>
       <div className="ref-list">
         {images.map((src, i) => (
           <div className="ref" key={i}>
@@ -55,10 +69,10 @@ export function BriefPanel({ brief, images, onBrief, onImages, onError }: {
           </div>
         ))}
         {images.length < MAX_IMG && (
-          <button className="ref add" onClick={() => file.current?.click()} title="Görsel ekle ya da fotoğraf çek">+ Görsel</button>
+          <button className="ref add" disabled={reading} onClick={() => file.current?.click()} title="Görsel, PDF ya da DXF plan ekle ya da fotoğraf çek">{reading ? "Okunuyor…" : "+ Görsel / plan"}</button>
         )}
       </div>
-      <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+      <input ref={file} type="file" accept="image/*,.pdf,application/pdf,.dxf" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
     </div>
     <details className="brief" open={filled > 0 ? true : undefined}>
       <summary>Proje bilgileri ve üslup {filled > 0 && <span className="pill ok">{filled} seçim</span>}</summary>

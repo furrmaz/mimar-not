@@ -40,11 +40,25 @@ export function mountShare(app: Express, o: ShareOptions) {
     );
     CREATE INDEX IF NOT EXISTS share_comments_token ON share_comments(token);
   `);
+  // plan üstü yorum konumu (sonradan eklendi)
+  const cols = db.prepare("PRAGMA table_info(share_comments)").all() as { name: string }[];
+  if (!cols.some((c) => c.name === "pin")) db.exec("ALTER TABLE share_comments ADD COLUMN pin TEXT NOT NULL DEFAULT ''");
   type Authed = Request & { user: UserRow };
   const userOf = (req: Request) => (req as Authed).user;
   const maxShares = o.maxShares ?? 100;
   const row = (token: string) => db.prepare("SELECT * FROM shares WHERE token=?").get(token) as { token: string; user_id: number; project_id: string; title: string; office: string; data: string; created_at: number; updated_at: number; views: number } | undefined;
-  const comments = (token: string) => db.prepare("SELECT id, name, text, at FROM share_comments WHERE token=? ORDER BY id").all(token) as { id: number; name: string; text: string; at: number }[];
+  const comments = (token: string) => (db.prepare("SELECT id, name, text, at, pin FROM share_comments WHERE token=? ORDER BY id").all(token) as { id: number; name: string; text: string; at: number; pin: string }[])
+    .map((c) => { let pin = null; try { pin = c.pin ? JSON.parse(c.pin) : null; } catch { /* bozuk */ } return { ...c, pin }; });
+  /** Yorum konumunu doğrula: kat seviyesi ve metre cinsinden makul koordinatlar */
+  const cleanPin = (p: unknown): string => {
+    const o = p as { level?: unknown; x?: unknown; y?: unknown; block?: unknown } | null;
+    if (!o || typeof o !== "object") return "";
+    const num = (v: unknown, lo: number, hi: number) => typeof v === "number" && isFinite(v) && v >= lo && v <= hi;
+    if (!num(o.level, -5, 60) || !num(o.x, -50, 500) || !num(o.y, -50, 500)) return "";
+    const pin: { level: number; x: number; y: number; block?: number } = { level: Math.round(o.level as number), x: Math.round((o.x as number) * 100) / 100, y: Math.round((o.y as number) * 100) / 100 };
+    if (num(o.block, 0, 200)) pin.block = Math.round(o.block as number);
+    return JSON.stringify(pin);
+  };
   const validToken = (t: unknown): t is string => typeof t === "string" && /^[A-Za-z0-9_-]{16,40}$/.test(t);
 
   // yorum hız sınırı: IP başına 10 dakikada 10 yorum
@@ -120,13 +134,13 @@ export function mountShare(app: Express, o: ShareOptions) {
     if (!s) { res.status(404).json({ error: "Bu paylaşım bağlantısı kapatılmış ya da hatalı." }); return; }
     const ip = req.ip ?? "";
     if (limited(ip)) { res.status(429).json({ error: "Çok sık yorum gönderdiniz, birkaç dakika sonra deneyin." }); return; }
-    const b = (req.body ?? {}) as { name?: unknown; text?: unknown };
+    const b = (req.body ?? {}) as { name?: unknown; text?: unknown; pin?: unknown };
     const text = String(b.text ?? "").trim().slice(0, 2000);
     const name = String(b.name ?? "").trim().slice(0, 80);
     if (text.length < 2) { res.status(400).json({ error: "Yorum boş olamaz." }); return; }
     const n = (db.prepare("SELECT COUNT(*) AS n FROM share_comments WHERE token=?").get(s.token) as { n: number }).n;
     if (n >= MAX_COMMENTS) { res.status(400).json({ error: "Bu bağlantıda yorum sınırına ulaşıldı. Mimarınızla doğrudan iletişime geçin." }); return; }
-    db.prepare("INSERT INTO share_comments (token,name,text,at,ip) VALUES (?,?,?,?,?)").run(s.token, name, text, Date.now(), ip);
+    db.prepare("INSERT INTO share_comments (token,name,text,at,ip,pin) VALUES (?,?,?,?,?,?)").run(s.token, name, text, Date.now(), ip, cleanPin(b.pin));
     res.json({ comments: comments(s.token) });
   });
 }

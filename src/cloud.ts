@@ -172,13 +172,15 @@ export const fmtTry = (n: number) => `${n.toLocaleString("tr-TR")} TL`;
 
 // ---------- müşteri paylaşım bağlantıları ----------
 export interface ShareRow { token: string; projectId: string; title: string; createdAt: number; updatedAt: number; views: number; comments: number; lastCommentAt: number | null }
-export interface ShareComment { id: number; name: string; text: string; at: number }
+/** Müşterinin plan üstünde işaretlediği yer (plan koordinatı, metre) */
+export interface SharePin { level: number; x: number; y: number; block?: number }
+export interface ShareComment { id: number; name: string; text: string; at: number; pin?: SharePin | null }
 export interface PublicShare { title: string; office: string; updatedAt: number; program: unknown; comments: ShareComment[] }
 export const createShare = (program: unknown, projectId: string, title: string) => req<{ token: string; updated: boolean }>("/api/share", { method: "POST", json: { program, projectId, title } });
 export const listShares = () => req<{ shares: ShareRow[] }>("/api/share").then((r) => r.shares);
 export const shareComments = (token: string) => req<{ comments: ShareComment[] }>(`/api/share/${token}/comments`).then((r) => r.comments);
 export const deleteShare = (token: string) => req(`/api/share/${token}`, { method: "DELETE" });
 export const getPublicShare = (token: string) => req<PublicShare>(`/api/public/share/${token}`);
-export const postShareComment = (token: string, name: string, text: string) => req<{ comments: ShareComment[] }>(`/api/public/share/${token}/comments`, { method: "POST", json: { name, text } }).then((r) => r.comments);
+export const postShareComment = (token: string, name: string, text: string, pin?: SharePin | null) => req<{ comments: ShareComment[] }>(`/api/public/share/${token}/comments`, { method: "POST", json: { name, text, pin: pin ?? undefined } }).then((r) => r.comments);
 /** Müşteriye gönderilecek adres (web uygulaması salt okunur görünümde açılır). */
 export const shareUrl = (token: string) => `${cloudBase().replace(/\/$/, "")}/app/?p=${token}`;
