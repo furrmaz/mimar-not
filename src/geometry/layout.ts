@@ -761,6 +761,166 @@ function placeBand(
   }
 }
 
+/** Bu derinlikten itibaren bant ikiye ayrılır: cephe sırası (yaşama mahalleri) + hol tarafı sırası (ıslak / servis hacimleri). */
+export const DEEP_BAND = 5.2;
+/** Yaşama mahallerinin cepheden derinliği: pencereden uzaklık ≈ 2–2.5 × tavan yüksekliği (gün ışığı), oda en/boy ≤ 1:1.6 */
+const roomDepthFor = (h: number) => {
+  const inner = Math.min(3.6, Math.max(h < 6 ? 2.0 : 2.2, h - 5.4));
+  return { dT: round2(h - inner), E: round2(inner) };
+};
+
+/**
+ * Derin bant (≥ DEEP_BAND): odalar bandın tüm derinliğini kaplayınca 3 × 8 m'lik şerit odalar, 1.3 × 8 m'lik antreler çıkıyordu.
+ * Mimarların derin planda yaptığı gibi bandı ikiye ayırır:
+ *  - cephe sırası: yatak odaları, salon, mutfak... (≈ 4.6–5.6 m derin, pencereli)
+ *  - hol tarafı sırası (≈ 2.2–3.6 m): banyo, WC, giyinme, kiler, depo — her biri ait olduğu odanın önünde;
+ *    kalan genişlik o odanın giriş holüdür ("Geçiş (Oda)", odaya açık; kapı holden). Yan yana iki sütunun ıslak hacimleri
+ *    birbirine bakar (tesisat duvarı ortak).
+ * Yeterince geniş tek mekân (garaj ya da en/boy ≤ 1:1.8) bandın tamamını kullanır.
+ * Sığmazsa false döner (eski yerleşim kullanılır).
+ */
+function placeBandDeep(
+  rooms: Room[],
+  band: Rect,
+  bandName: "front" | "back",
+  out: PlacedRoom[],
+  id: (p: string) => string,
+  hallEdgeY: number,
+  spec?: { override?: number[]; report: (xs: number[]) => void },
+): boolean {
+  if (band.h < DEEP_BAND) return false;
+  const { dT, E } = roomDepthFor(band.h);
+  // yemek alanı salonun hol tarafına (açık plan, derinlemesine salon–yemek): yemek şerit sütun olmasın
+  const salonIn = rooms.find((r) => r.type === "salon");
+  const small = (r: Room) => SMALL_OK.includes(r.type) || (r.type === "yemek" && !!salonIn);
+  const facade = rooms.filter((r) => !small(r));
+  if (!facade.length || facade.length === rooms.length && facade.every((r) => band.h / Math.max(1, (r.area / band.h)) <= 1.8)) return false;
+  // küçük hacimlerin ev sahibi: süit → ebeveyn, kiler → mutfak, misafir WC → antre; öbürleri bant sırasında yakın
+  // ve henüz önünde küçük hacim olmayan büyük mekân (iki banyo aynı odanın önüne yığılmasın)
+  const hostOf = new Map<Room, Room>();
+  const load = new Map<Room, number>();
+  const fixed = (r: Room) =>
+    viaNeighbour(r) ? facade.find((q) => q.type === "ebeveyn")
+    : r.type === "kiler" ? facade.find((q) => q.type === "mutfak")
+    : r.type === "wc" ? facade.find((q) => q.type === "antre")
+    : r.type === "yemek" ? salonIn
+    : undefined;
+  const order = rooms.filter(small).sort((a, b) => (fixed(a) ? 0 : 1) - (fixed(b) ? 0 : 1));
+  for (const r of order) {
+    let h = fixed(r);
+    if (!h) {
+      const i = rooms.indexOf(r);
+      const cands = facade
+        // ıslak hacim salonun / mutfağın önüne değil, yatak odası ya da antre önüne
+        .filter((q) => !["salon", "yemek"].includes(q.type))
+        .map((q) => ({ q, d: Math.abs(rooms.indexOf(q) - i), l: load.get(q) ?? 0 }));
+      cands.sort((a, b) => a.l - b.l || a.d - b.d);
+      h = cands[0]?.q ?? facade[0];
+    }
+    hostOf.set(r, h);
+    load.set(h, (load.get(h) ?? 0) + 1);
+  }
+  const smallsOf = (f: Room) => rooms.filter((r) => hostOf.get(r) === f);
+  const sw = (r: Room) => round2(Math.max(MIN_WIDTH[r.type] ?? 1.4, Math.min(r.area / E, r.type === "yemek" ? 6 : 3.2)));
+  const ACCESS = 1.1;
+  const innerNeed = (f: Room) => {
+    const s = smallsOf(f);
+    // yemek alanı salona açık: salona ondan da geçilir, ayrı giriş holü gerekmez
+    return s.length ? s.reduce((t, r) => t + sw(r), 0) + (s.some((r) => r.type === "yemek") ? 0 : ACCESS) : 0;
+  };
+  // sütun genişlikleri: cephe odasının alanı / cephe derinliği, asgari genişlik ve iç sıra ihtiyacı korunarak
+  const BED = ["ebeveyn", "yatak", "cocuk", "misafir"];
+  const minOf = (f: Room) => Math.max((MIN_WIDTH[f.type] ?? 2.6) * (f.type === "antre" ? 1.05 : 0.85), innerNeed(f));
+  let mins = facade.map(minOf);
+  // sığmıyorsa (bant genişliğine göre çok oda) asgariler %20'ye kadar orantılı küçülür: eski yerleşimin
+  // 0.5 m'lik WC'leri, 0.9 m'lik banyoları yerine hepsi biraz dar ama kullanılabilir kalır
+  const msum = mins.reduce((s, v) => s + v, 0);
+  if (msum > band.w * 1.2 + 0.01) return false;
+  if (msum > band.w) mins = mins.map((v) => (v * band.w) / msum);
+  let widths = facade.map((f, i) => Math.max(mins[i], f.area / dT));
+  for (let iter = 0; iter < 8; iter++) {
+    const sum = widths.reduce((s, v) => s + v, 0);
+    const k = band.w / sum;
+    widths = widths.map((w, i) => Math.max(mins[i], w * k));
+    if (Math.abs(widths.reduce((s, v) => s + v, 0) - band.w) < 0.01) break;
+  }
+  // fazla kalan genişlik (asgarilerin üstündeki pay) orantılı dağıtılsın, toplam tam band.w olsun
+  {
+    const sum = widths.reduce((s, v) => s + v, 0);
+    const slack = widths.map((w, i) => w - mins[i]);
+    const ss = slack.reduce((s, v) => s + v, 0);
+    if (ss > 1e-6) widths = widths.map((w, i) => w - ((sum - band.w) * slack[i]) / ss);
+  }
+  const ov = spec?.override;
+  if (ov && ov.length === facade.length - 1) {
+    const xs = [band.x, ...ov.map((v) => Math.min(band.x + band.w - 0.8, Math.max(band.x + 0.8, v))), band.x + band.w];
+    if (xs.every((v, i) => i === 0 || v - xs[i - 1] >= Math.max(0.8, mins[i - 1] - 0.3))) widths = xs.slice(1).map((v, i) => v - xs[i]);
+  }
+  const hallTop = near(hallEdgeY, band.y); // arka bant: hol üstte
+  const facadeY = hallTop ? round2(band.y + E) : band.y;
+  const innerY = hallTop ? band.y : round2(band.y + dT);
+  const mk = (r: Room, rect: Rect): PlacedRoom => ({ id: id(r.type), name: r.name, type: r.type, zone: r.zone, requestedArea: r.area, rect, band: bandName });
+  let x = band.x;
+  const bounds: number[] = [];
+  let parity = 0;
+  facade.forEach((f, ci) => {
+    const w = ci === facade.length - 1 ? round2(band.x + band.w - x) : round2(widths[ci]);
+    const s = smallsOf(f);
+    // önünde küçük hacim olmayan ortak mekân (salon, mutfak, spor salonu...) bandın tamamını kullanır;
+    // yatak odasının önüne gömme dolap (giyinme) + giriş holü gelir
+    const ratio = band.h / w;
+    // (sinema, mutfak gibi ortak mekânlar uzun olabilir; yatak odası şerit olmasın)
+    const full = f.type === "garaj" || (!s.length && (ratio <= 1.8 || !(BED.includes(f.type) || f.type === "antre")));
+    // antrenin hol tarafına vestiyer (portmanto / ayakkabılık), antre şerit olmasın
+    if (!full && !s.length && f.type === "antre" && w >= 2.0) s.push({ name: "Vestiyer", type: "giyinme", zone: "sirkulasyon", area: round2((w - 1.1) * E), note: "" });
+    if (!full && !s.length && w >= 2.4) s.push({ name: "Gömme Dolap", type: "giyinme", zone: "gece", area: round2((w - 1.2) * E), note: "" });
+    if (full) {
+      out.push(mk(f, { x, y: band.y, w, h: band.h }));
+    } else {
+      out.push(mk(f, { x, y: facadeY, w, h: dT }));
+      // iç sıra: küçük hacimler + odanın giriş holü. Islak hacimler komşu sütundakilere yaslanır.
+      const ws = s.map(sw);
+      let tot = ws.reduce((t, v) => t + v, 0);
+      const acc = s.some((r) => r.type === "yemek") ? 0 : ACCESS;
+      if (tot > w - acc) {
+        const k = (w - acc) / tot;
+        for (let i = 0; i < ws.length; i++) ws[i] = round2(ws[i] * k);
+        tot = ws.reduce((t, v) => t + v, 0);
+      }
+      // ebeveyn odası önünde giriş holü en az ACCESS; daha genişse giyinme / banyo büyür (koridor israfı olmasın)
+      let gap = round2(w - tot);
+      if (s.length && (gap > 1.6 || (!acc && gap > 0.05))) {
+        if (!acc) { const k = w / tot; for (let i = 0; i < ws.length; i++) ws[i] = round2(ws[i] * k); tot = ws.reduce((t, v) => t + v, 0); gap = round2(w - tot); }
+      }
+      if (s.length && gap > 1.6) {
+        const extra = gap - 1.3;
+        const k = (tot + extra) / tot;
+        for (let i = 0; i < ws.length; i++) ws[i] = round2(Math.min(ws[i] * k, Math.max(ws[i], 3.4)));
+        tot = ws.reduce((t, v) => t + v, 0);
+        gap = round2(w - tot);
+      }
+      const smallsRight = s.length ? (parity++ % 2 === 0) : false;
+      // giriş holü pencere aldığı yan cepheden uzak olsun: komşu sütunla eşleşme yeterli
+      let cx = smallsRight ? round2(x + gap) : x;
+      const place = (r: Room, rw: number) => { out.push(mk(r, { x: cx, y: innerY, w: rw, h: E })); cx = round2(cx + rw); };
+      const order = smallsRight ? s.map((r, i) => [r, ws[i]] as const) : s.map((r, i) => [r, ws[i]] as const).reverse();
+      // süit hacimleri (giyinme → banyo) ebeveyn odasının giriş holünden uzaklaşan sırada
+      if (gap > 0.05) {
+        const gx = smallsRight ? x : round2(x + tot);
+        out.push({ id: id("koridor"), name: `Geçiş (${f.name})`, type: "koridor", zone: "sirkulasyon", requestedArea: 0, rect: { x: gx, y: innerY, w: gap, h: E }, band: bandName });
+      }
+      for (const [r, rw] of order) place(r, rw);
+      // son parça sütunun sağ kenarına tam otursun
+      const last = out[out.length - 1];
+      if (s.length && smallsRight) last.rect.w = round2(x + w - last.rect.x);
+    }
+    x = round2(x + w);
+    if (ci < facade.length - 1) bounds.push(x);
+  });
+  spec?.report(bounds);
+  return true;
+}
+
 function makeOpenings(rooms: PlacedRoom[], ctx: Ctx, id: (p: string) => string): Opening[] {
   const { W, D, stair, hallBand } = ctx;
   const ops: Opening[] = [];
@@ -1397,8 +1557,10 @@ function houseLayout(program: Program, design: DesignOptions): BuildingLayout | 
     const cand = all.filter((r) => r.type === "salon").sort((p, q) => q.area - p.area)[0];
     if (!cand) return null;
     const tot = sumArea(all) + Math.max(sumArea(a.hallRooms), hallDepth * W * 0.7) + (sc ? sc.width * sc.len : 0);
-    const w = round2(Math.min(W * 0.48, Math.max(3.4, (W * D * cand.area) / tot / D)));
+    const w = round2(Math.min(W * 0.48, Math.max(4.2, (W * D * cand.area) / tot / D)));
     if (W - w < (sc ? sc.width + 2.6 : 5)) return null;
+    // boydan boya salon koridor gibi uzun kalmasın (en/boy ≤ 1:2.6, en az 4.2 m)
+    if (w > W * 0.48 + 0.01 || D / w > 2.6) return null;
     for (const band of [a.front, a.back]) {
       const i = band.indexOf(cand);
       if (i >= 0) band.splice(i, 1);
@@ -1548,6 +1710,8 @@ function houseLayout(program: Program, design: DesignOptions): BuildingLayout | 
     houseFloor(f.level, f.name, assignments[i], ends[i], {
       W, D, hallBand, stair, stairBand, niche: stairNicheRect && niches[i] ? { rect: stairNicheRect, room: niches[i]! } : null, isGround: f.level === groundLevelOf(program), H, cols: design.cols ?? {}, windowStyle: program.facade?.windowStyle,
       adj: adj.filter((a) => hasRoom(f.rooms, a.a) && hasRoom(f.rooms, a.b)),
+      // kütle oyukları bant içinde yer tutucu sütun kullanır; derin bant ayrımı onlarla birlikte uygulanmaz
+      noDeep: wantCourt || wantTerrace || wantGallery,
     }),
   );
 
@@ -1561,7 +1725,7 @@ function houseLayout(program: Program, design: DesignOptions): BuildingLayout | 
   };
 }
 
-interface HouseCtx extends Ctx { stairBand: "front" | "back"; adj: Adjacency[]; niche?: { rect: Rect; room: Room } | null }
+interface HouseCtx extends Ctx { stairBand: "front" | "back"; adj: Adjacency[]; niche?: { rect: Rect; room: Room } | null; noDeep?: boolean }
 
 function houseFloor(level: number, name: string, asg: Assignment, end: { room: Room; w: number } | null, ctx: HouseCtx): FloorLayout {
   const { W, D, hallBand, stair, stairBand } = ctx;
@@ -1584,9 +1748,9 @@ function houseFloor(level: number, name: string, asg: Assignment, end: { room: R
   const by = hallBand.y + hallBand.h;
   const backRect: Rect = { x: bx, y: by, w: round2(xEnd - bx), h: round2(D - by) };
   const { front, back } = asg;
-  if (front.length) placeBand(front, frontRect, "front", placed, id, hallBand.y, colSpec("front"));
+  if (front.length) { const cs = colSpec("front"); if (ctx.noDeep || !placeBandDeep(front, frontRect, "front", placed, id, hallBand.y, cs)) placeBand(front, frontRect, "front", placed, id, hallBand.y, cs); }
   else placed.push(fillerRoom(level < 0 ? "Depo" : "Boş Alan", frontRect, "front", id));
-  if (back.length) placeBand(back, backRect, "back", placed, id, by, colSpec("back"));
+  if (back.length) { const cs = colSpec("back"); if (ctx.noDeep || !placeBandDeep(back, backRect, "back", placed, id, by, cs)) placeBand(back, backRect, "back", placed, id, by, cs); }
   else placed.push(fillerRoom(level < 0 ? "Depo" : "Boş Alan", backRect, "back", id));
   if (end) {
     const r = end.room;
@@ -1737,14 +1901,18 @@ function orderSuite(a: Assignment) {
 
 /** Bant genişliği, odaların asgari genişlikleri toplamından darsa taşınabilir küçük hacimleri öbür banda aktarır. */
 function fitWidths(a: Assignment, fw: number, bw: number, fd: number, bd: number) {
-  const need = (band: Room[], depth: number) => band.reduce((s, r) => s + Math.max(MIN_WIDTH[r.type] ?? 2.4, (r.area * 0.95) / Math.max(1, depth)), 0);
+  // derin bantta (placeBandDeep) küçük hacimler hol tarafı sırasına geçer; cephe odaları cephe derinliğine göre genişlik ister
+  const need = (band: Room[], depth: number) => depth >= DEEP_BAND
+    ? band.filter((r) => !SMALL_OK.includes(r.type)).reduce((s, r) => s + Math.max((MIN_WIDTH[r.type] ?? 2.6) * 0.9, (r.area * 0.95) / roomDepthFor(depth).dT), 0)
+    : band.reduce((s, r) => s + Math.max(MIN_WIDTH[r.type] ?? 2.4, (r.area * 0.95) / Math.max(1, depth)), 0);
   const movable = (r: Room) => !(r.type === "antre" || r.type === "garaj" || r.type === "ebeveyn" || viaNeighbour(r) || r.type === "salon");
   for (let it = 0; it < 4; it++) {
     const of = need(a.front, fd) - fw, ob = need(a.back, bd) - bw;
     if (of <= 0.05 && ob <= 0.05) return;
     const [from, to, slack] = of > ob ? [a.front, a.back, bw - need(a.back, bd)] : [a.back, a.front, fw - need(a.front, fd)];
     const cand = from.filter(movable).sort((p, q) => p.area - q.area);
-    const r = cand.find((q) => Math.max(MIN_WIDTH[q.type] ?? 2.4, q.area / Math.max(1, to === a.front ? fd : bd)) <= slack + 0.3);
+    const toDepth = to === a.front ? fd : bd;
+    const r = cand.find((q) => Math.max(MIN_WIDTH[q.type] ?? 2.4, q.area / Math.max(1, toDepth >= DEEP_BAND ? roomDepthFor(toDepth).dT : toDepth)) <= slack + 0.3);
     if (!r) return;
     from.splice(from.indexOf(r), 1);
     // ıslak hacimleri öbür bantta ıslak hacim ya da merdiven yanına koy
