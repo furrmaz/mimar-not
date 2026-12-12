@@ -5,11 +5,14 @@ import Anthropic from "@anthropic-ai/sdk";
 import { generateWithClaude, GenerateError, DEFAULT_MODEL } from "../src/shared/generate";
 import { renderWithHiggsfield, type HiggsfieldKeys } from "../src/shared/render";
 import { writeRenderPrompt } from "../src/shared/renderprompt";
+import { transcribeAudio, SttError, STT_MAX_BYTES, type SttKeys } from "../src/shared/stt";
 
 export interface AppOptions {
   getApiKey: () => string | undefined;
   /** Higgsfield anahtarları (gerçekçi render) */
   getHiggsfield?: () => HiggsfieldKeys | undefined;
+  /** Görüşme kaydı → metin anahtarları (Groq / OpenAI) */
+  getStt?: () => SttKeys;
   model?: string;
   /** Derlenmiş arayüz klasörü (varsa sunulur) */
   staticDir?: string;
@@ -65,6 +68,25 @@ export function createApp(opts: AppOptions) {
     } catch (err) {
       if (ac.signal.aborted) return;
       res.status(502).json({ error: (err as Error).message });
+    }
+  });
+
+  // Görüşme kaydı → metin: istemci ham ses parçası gönderir (?sec=…&prev=…)
+  const sttKeys = (): SttKeys => {
+    const k = opts.getStt?.() ?? {};
+    return { groq: k.groq || process.env.GROQ_API_KEY, openai: k.openai || process.env.OPENAI_API_KEY };
+  };
+  app.get("/api/transcribe", (_req, res) => { const k = sttKeys(); res.json({ available: Boolean(k.groq || k.openai) }); });
+  app.post("/api/transcribe", express.raw({ type: () => true, limit: STT_MAX_BYTES }), async (req, res) => {
+    const buf = req.body as Buffer;
+    if (!Buffer.isBuffer(buf) || !buf.length) { res.status(400).json({ error: "Ses kaydı boş." }); return; }
+    const mime = String(req.get("content-type") ?? "audio/webm").split(";")[0];
+    try {
+      const out = await transcribeAudio(new Blob([new Uint8Array(buf)], { type: mime }), sttKeys(), { seconds: Number(req.query.sec) || 0, prev: String(req.query.prev ?? "") });
+      res.json({ text: out.text });
+    } catch (err) {
+      const e = err instanceof SttError ? err : new SttError((err as Error).message);
+      res.status(e.status).json({ error: e.account ? (opts.desktop ? "Ses → metin anahtarı geçersiz ya da girilmemiş. Ayarlar > Gelişmiş'ten Groq anahtarı girin." : "GROQ_API_KEY tanımlı değil ya da geçersiz (.env).") : e.message });
     }
   });
 
