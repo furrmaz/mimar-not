@@ -32,7 +32,9 @@ export function SettingsDialog({ onClose, onOffice }: { onClose: () => void; onO
     saveOffice(o);
     onOffice?.(o);
   };
-  const [info, setInfo] = useState<{ hasKey: boolean; keyHint: string; hasHiggsfield?: boolean; hfHint?: string; outputRoot: string } | null>(null);
+  const [info, setInfo] = useState<{ hasKey: boolean; keyHint: string; hasHiggsfield?: boolean; hfHint?: string; hasGroq?: boolean; outputRoot: string } | null>(null);
+  const [groq, setGroq] = useState("");
+  const [groqMsg, setGroqMsg] = useState<string | null>(null);
   const [hfId, setHfId] = useState("");
   const [hfSecret, setHfSecret] = useState("");
   const [hfMsg, setHfMsg] = useState<string | null>(null);
@@ -42,7 +44,7 @@ export function SettingsDialog({ onClose, onOffice }: { onClose: () => void; onO
     if (desktop) setInfo(await desktop.getSettings());
     else if (STANDALONE) {
       const k = loadKeys();
-      setInfo({ hasKey: Boolean(k.claude), keyHint: (k.claude ?? "").slice(-4), hasHiggsfield: Boolean(k.hfId && k.hfSecret), hfHint: (k.hfId ?? "").slice(0, 6), outputRoot: "" });
+      setInfo({ hasKey: Boolean(k.claude), keyHint: (k.claude ?? "").slice(-4), hasHiggsfield: Boolean(k.hfId && k.hfSecret), hfHint: (k.hfId ?? "").slice(0, 6), hasGroq: Boolean(k.groq), outputRoot: "" });
     }
   };
   useEffect(() => { refresh(); }, []);
@@ -62,6 +64,14 @@ export function SettingsDialog({ onClose, onOffice }: { onClose: () => void; onO
     else saveKeys({ ...loadKeys(), hfId: id || undefined, hfSecret: sec || undefined });
     setHfMsg(id ? "Higgsfield anahtarı kaydedildi." : "Higgsfield anahtarı silindi.");
     setHfId(""); setHfSecret("");
+    await refresh();
+  };
+  const saveGroq = async () => {
+    const g = groq.trim();
+    if (desktop?.setGroq) await desktop.setGroq(g);
+    else saveKeys({ ...loadKeys(), groq: g || undefined });
+    setGroqMsg(g ? "Ses anahtarı kaydedildi." : "Ses anahtarı silindi.");
+    setGroq("");
     await refresh();
   };
   const canKeys = Boolean(desktop || STANDALONE);
@@ -108,6 +118,15 @@ export function SettingsDialog({ onClose, onOffice }: { onClose: () => void; onO
             </>
         ) : (
             <p className="muted small">Sunucu sürümünde .env dosyasına HF_API_KEY_ID ve HF_API_KEY_SECRET yazın.</p>
+        )}
+        {canKeys && (
+          <>
+            <h3 className="settings-sub">Görüşme kaydı → metin (Groq)</h3>
+            <label className="field"><span>Groq API anahtarı</span><input type="password" value={groq} onChange={(e) => setGroq(e.target.value)} placeholder={info?.hasGroq ? "Kayıtlı" : "gsk_…"} /></label>
+            <p className="muted small">Kendi anahtarınızla "Görüşmeyi kaydet" için. <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com</a> → API Keys; ücret saatte ≈ 0,04 $.</p>
+            {groqMsg && <div className="note-ok">{groqMsg}</div>}
+            <div className="row end"><button className="btn primary small" onClick={saveGroq} disabled={!groq.trim() && !info?.hasGroq}>{groq.trim() ? "Ses anahtarını kaydet" : "Ses anahtarını sil"}</button></div>
+          </>
         )}
         </Advanced>
         <UpdateSettings />

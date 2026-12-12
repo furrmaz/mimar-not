@@ -23,6 +23,8 @@ export interface UserRow {
   frozen_note: string;
   note: string;
   last_seen: number | null;
+  /** Fatura bilgisi (JSON, kartla ödemede girilir; billing.ts) */
+  billing?: string;
 }
 
 export type DB = DatabaseSync;
