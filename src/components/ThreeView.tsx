@@ -7,8 +7,9 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import type { BuildingLayout } from "../geometry/layout";
-import { LAYERS, buildModel, defaultLayers, setGlassGlow, type LayerId, type ModelOptions } from "../geometry/model3d";
+import { LAYERS, buildModel, defaultLayers, setGlassEnv, setGlassGlow, setGlassInside, type LayerId, type ModelOptions } from "../geometry/model3d";
 import { AMBIENCE_NAMES, shotAt, shotsDuration, tourStops, videoShots, type Ambience, type CamPose, type Shot, type TourStop } from "../geometry/tour";
 import { planFrame, planSVG } from "../geometry/svg";
 import { ModelSummary } from "./ModelSummary";
@@ -51,7 +52,7 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
   const host = useRef<HTMLDivElement>(null);
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; model: THREE.Group | null;
-    composer: EffectComposer; gtao: GTAOPass; sky: Sky; sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; envReal: THREE.Texture; real: boolean;
+    composer: EffectComposer; gtao: GTAOPass; bloom: UnrealBloomPass; nightSky: THREE.Texture; porch: THREE.PointLight; sky: Sky; sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; envReal: THREE.Texture; real: boolean;
     fill: THREE.AmbientLight; marker: THREE.BoxHelper | null; rig: THREE.Group; resize: () => void;
   } | null>(null);
   const [opts, setOpts] = useState<ModelOptions>({ showRoof: true, maxLevel: null, cutaway: false, realistic: true });
@@ -81,7 +82,7 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     el.appendChild(renderer.domElement);
     // WebXR (Meta Quest vb.): "VR'da gez" ile kamera bir taşıyıcıya (rig) bağlanır, gözlük başı onun içinde hareket eder
@@ -103,8 +104,8 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     sun.position.set(-18, 30, -22);
     sun.castShadow = true;
     sun.shadow.mapSize.set(4096, 4096);
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.03;
+    sun.shadow.bias = -0.0003;
+    sun.shadow.normalBias = 0.025;
     Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 200 });
     scene.add(sun);
     scene.add(sun.target);
@@ -117,8 +118,8 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     u.rayleigh.value = 1.4;
     u.mieCoefficient.value = 0.004;
     u.mieDirectionalG.value = 0.8;
-    // güneş: ön cepheden (sokak, -z) ve hafif yandan, öğleden sonra
-    const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 38), THREE.MathUtils.degToRad(215));
+    // güneş: ön cepheye (sokak, -z) sağ önden, öğleden sonra; gölgeler sol arkaya düşer, iki cephe arasında ışık-gölge farkı olur
+    const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 40), THREE.MathUtils.degToRad(140));
     u.sunPosition.value.copy(sunDir);
     const pmrem = new THREE.PMREMGenerator(renderer);
     const skyScene = new THREE.Scene();
@@ -136,11 +137,19 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1, thickness: 1, scale: 1.2 });
     gtao.blendIntensity = 0.85;
     composer.addPass(gtao);
+    // gece ve gün batımında yanan pencere / lamba ışıması (gündüz kapalı: performans)
+    const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.5, 0.85);
+    bloom.enabled = false;
+    composer.addPass(bloom);
     composer.addPass(new OutputPass());
+    const nightSky = makeNightSky();
+    // giriş önünde sıcak ışık (yalnız gece)
+    const porch = new THREE.PointLight(0xffc27a, 0, 9, 2);
+    scene.add(porch);
     // iç mekân dolgu ışığı (gezinti ve düzenlemede açılır)
     const fill = new THREE.AmbientLight(0xfff4e6, 0);
     scene.add(fill);
-    ctx.current = { renderer, scene, camera, controls, model: null, composer, gtao, sky, sun, hemi, envReal, real: false, fill, marker: null, rig, resize: () => {} };
+    ctx.current = { renderer, scene, camera, controls, model: null, composer, gtao, bloom, nightSky, porch, sky, sun, hemi, envReal, real: false, fill, marker: null, rig, resize: () => {} };
     (window as unknown as { __mn3d?: unknown }).__mn3d = ctx.current; // test ve hata ayıklama için
     (window as unknown as { __mnwalk?: unknown }).__mnwalk = walk.current;
 
@@ -605,6 +614,19 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     c.scene.environmentIntensity = real ? 0.18 : 0.55;
     c.scene.environment = real ? c.envReal : null;
     c.scene.background = real ? null : new THREE.Color(0xeef2f5);
+    c.scene.fog = real && !exploded ? new THREE.Fog(FOG.gunduz, 45, 320) : null;
+    setGlassEnv(real ? c.envReal : null, 0.55);
+    setGlassInside(mode === "gezi");
+    c.bloom.enabled = false;
+    c.porch.intensity = 0;
+    // gölge kamerası arsayı kapsasın (büyük sitelerde gölge kesilmesin), küçük arsada keskin kalsın
+    const span = Math.max(layout.W, layout.D, program.site?.width ?? 0, program.site?.depth ?? 0) / 2 + 12;
+    Object.assign(c.sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span });
+    c.sun.shadow.camera.updateProjectionMatrix();
+    {
+      const ent2 = ground.openings.find((o) => o.kind === "entrance" && o.width < 2 && o.orient === "h");
+      c.porch.position.set(ent2 ? ent2.center : layout.W / 2, ground.z + 2.4, ent2 && ent2.line > layout.D / 2 ? layout.D + 1.2 : -1.2);
+    }
     if (real && !c.sky.parent) c.scene.add(c.sky);
     if (!real && c.sky.parent) c.scene.remove(c.sky);
     c.hemi.intensity = real ? 0.1 : 1.1;
@@ -1044,7 +1066,7 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
   );
 }
 
-type Ctx3 = { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; sky: Sky; sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; fill: THREE.AmbientLight; envReal: THREE.Texture };
+type Ctx3 = { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; bloom: UnrealBloomPass; nightSky: THREE.Texture; porch: THREE.PointLight; sky: Sky; sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; fill: THREE.AmbientLight; envReal: THREE.Texture };
 
 function setPose(c: { camera: THREE.PerspectiveCamera }, p: CamPose) {
   c.camera.position.set(...p.pos);
@@ -1063,17 +1085,25 @@ function applyAmbience(c: Ctx3, a: Ambience, inside: boolean, L: BuildingLayout)
     : new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 35), THREE.MathUtils.degToRad(150));
   c.sun.position.copy(center).addScaledVector(dir, 60);
   c.sun.target.position.copy(center);
+  const fog = c.scene.fog as THREE.Fog | null;
+  setGlassInside(inside);
   if (a === "gece") {
     if (c.sky.parent) c.scene.remove(c.sky);
-    c.scene.background = new THREE.Color(0x0a1220);
+    c.scene.background = c.nightSky;
+    c.scene.backgroundIntensity = 1;
     c.scene.environment = c.envReal;
-    c.scene.environmentIntensity = 0.025;
+    c.scene.environmentIntensity = 0.02;
     c.sun.color.set(0x9db4ff);
-    c.sun.intensity = 0.45;
+    c.sun.intensity = 0.4;
     c.hemi.color.set(0x34466e); c.hemi.groundColor.set(0x0d0f14);
-    c.hemi.intensity = 0.35;
+    c.hemi.intensity = 0.3;
     c.renderer.toneMappingExposure = 1.05;
+    if (fog) { fog.color.set(FOG.gece); fog.near = 30; fog.far = 220; }
     setGlassGlow(inside ? 0 : 1.2);
+    setGlassEnv(c.envReal, 0.03);
+    c.porch.intensity = inside ? 0 : 6;
+    c.bloom.enabled = !inside;
+    c.bloom.strength = 0.6; c.bloom.threshold = 0.75; c.bloom.radius = 0.5;
   } else {
     if (!c.sky.parent) c.scene.add(c.sky);
     c.scene.background = null;
@@ -1081,15 +1111,59 @@ function applyAmbience(c: Ctx3, a: Ambience, inside: boolean, L: BuildingLayout)
     u.sunPosition.value.copy(dir);
     u.turbidity.value = a === "gunbatimi" ? 9 : 4;
     u.rayleigh.value = a === "gunbatimi" ? 3.2 : 1.4;
-    c.scene.environmentIntensity = a === "gunbatimi" ? 0.05 : 0.18;
-    c.sun.color.set(a === "gunbatimi" ? 0xff7a33 : 0xffffff);
-    c.sun.intensity = a === "gunbatimi" ? 3.4 : 5;
-    c.hemi.color.set(a === "gunbatimi" ? 0xffa86b : 0xffffff); c.hemi.groundColor.set(a === "gunbatimi" ? 0x5a4a5e : 0xb8c4a0);
-    c.hemi.intensity = inside ? 0.5 : a === "gunbatimi" ? 0.35 : 0.1;
-    c.renderer.toneMappingExposure = a === "gunbatimi" ? 0.62 : 0.68;
+    c.scene.environmentIntensity = a === "gunbatimi" ? 0.08 : 0.13;
+    c.sun.color.set(a === "gunbatimi" ? 0xff7a33 : 0xfff4e5);
+    c.sun.intensity = a === "gunbatimi" ? 3.4 : 6.5;
+    c.hemi.color.set(a === "gunbatimi" ? 0xffa86b : 0xdfe9ff); c.hemi.groundColor.set(a === "gunbatimi" ? 0x5a4a5e : 0x8a9670);
+    c.hemi.intensity = inside ? 0.5 : a === "gunbatimi" ? 0.35 : 0.12;
+    c.renderer.toneMappingExposure = a === "gunbatimi" ? 0.62 : 0.64;
+    if (fog) { fog.color.set(a === "gunbatimi" ? FOG.gunbatimi : FOG.gunduz); fog.near = 45; fog.far = a === "gunbatimi" ? 260 : 320; }
     setGlassGlow(a === "gunbatimi" && !inside ? 0.55 : 0);
+    setGlassEnv(c.envReal, a === "gunbatimi" ? 0.2 : 0.55);
+    c.porch.intensity = 0;
+    c.bloom.enabled = a === "gunbatimi" && !inside;
+    c.bloom.strength = 0.35; c.bloom.threshold = 0.9; c.bloom.radius = 0.4;
   }
   c.fill.intensity = inside ? 1.6 : 0;
+}
+
+/** Ufuk sisinin rengi (gökyüzünün ufuk tonuna yakın; doğrusal renk uzayında, ton eşlemeden önce) */
+const FOG = { gunduz: 0xd6e2ee, gunbatimi: 0xd9a07a, gece: 0x0d1626 };
+
+/** Gece gökyüzü: ufukta lacivert-mor ışık kirliliği, tepede koyu, yıldızlar (eşdikdörtgen doku) */
+function makeNightSky() {
+  const W = 2048, H = 1024;
+  const cv = document.createElement("canvas");
+  cv.width = W; cv.height = H;
+  const g = cv.getContext("2d")!;
+  const grd = g.createLinearGradient(0, 0, 0, H);
+  grd.addColorStop(0, "#01030a");
+  grd.addColorStop(0.35, "#040b1c");
+  grd.addColorStop(0.48, "#13213d");
+  grd.addColorStop(0.5, "#1c2a44");
+  grd.addColorStop(0.52, "#0b1220");
+  grd.addColorStop(1, "#05070b");
+  g.fillStyle = grd;
+  g.fillRect(0, 0, W, H);
+  let s = 12345;
+  const r = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+  for (let i = 0; i < 1800; i++) {
+    const y = Math.pow(r(), 1.6) * H * 0.46;
+    const b = r();
+    g.fillStyle = `rgba(255,${235 + Math.floor(r() * 20)},${215 + Math.floor(r() * 40)},${0.25 + b * 0.75})`;
+    const sz = b > 0.97 ? 2.2 : b > 0.85 ? 1.5 : 1;
+    g.fillRect(r() * W, y, sz, sz);
+  }
+  // ay
+  const mx = W * 0.62, my = H * 0.2;
+  const mg = g.createRadialGradient(mx, my, 0, mx, my, 60);
+  mg.addColorStop(0, "rgba(240,240,255,1)"); mg.addColorStop(0.18, "rgba(230,232,250,1)"); mg.addColorStop(0.22, "rgba(170,185,230,.35)"); mg.addColorStop(1, "rgba(80,100,160,0)");
+  g.fillStyle = mg;
+  g.fillRect(mx - 60, my - 60, 120, 120);
+  const t = new THREE.CanvasTexture(cv);
+  t.mapping = THREE.EquirectangularReflectionMapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 /** Tarayıcının kaydedebildiği video biçimi: önce MP4 (Instagram / WhatsApp doğrudan açar), yoksa WebM. */

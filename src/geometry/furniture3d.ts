@@ -1,6 +1,8 @@
 // Mobilyaların prosedürel 3D modelleri (dış model dosyası yok; tamamı burada basit geometrilerle üretilir).
 // Yerel çerçeve: X sırt boyunca (-lw/2..lw/2), Z arkadan öne (-ld/2 sırt, +ld/2 ön), Y yukarı (0 = döşeme).
 import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { textureSet, worldUV, type TexKind } from "./materials3d";
 import { localSize, type Furniture, type FurnitureKind } from "./furniture";
 import { interiorStyle, type LightPoint } from "./interior";
 
@@ -50,13 +52,36 @@ export function applyInteriorPalette(id?: string | null) {
   MAT.black.roughness = warmMetal ? 0.3 : 0.4;
 }
 
+/** Kumaş, ahşap damarı, halı dokusu: tarayıcıda bir kez eklenir (testlerde / sunucuda belge yok) */
+const SOFT = new Set<THREE.Material>([MAT.fabricGrey, MAT.fabricSand, MAT.fabricBlue, MAT.linen, MAT.duvet, MAT.pillow]);
+let textured = false;
+function ensureTextures() {
+  if (textured || typeof document === "undefined") return;
+  textured = true;
+  const put = (m: THREE.MeshStandardMaterial, kind: TexKind, bump: number) => {
+    const t = textureSet(kind);
+    m.map = t.map; m.bumpMap = t.bump; m.bumpScale = bump; m.userData.tile = t.tile; m.needsUpdate = true;
+  };
+  for (const m of SOFT) put(m as THREE.MeshStandardMaterial, "fabric", 1);
+  for (const m of [MAT.oak, MAT.walnut]) put(m, "grain", 0.4);
+  for (const m of [MAT.rug, MAT.rugBorder]) put(m, "rugweave", 1.5);
+  // cilalı yüzeyler çevreyi hafifçe yansıtsın
+  MAT.lacquer.roughness = 0.3; MAT.stone.roughness = 0.25; MAT.ceramic.roughness = 0.1;
+}
+
 const BOOKS = [0x8c3b2e, 0x2f4f6f, 0xc49a3c, 0x3f6b4a, 0x7a5c8c, 0xd8d0c0, 0x444444].map((c) => M(c, 0.9));
 
 class Kit {
   g = new THREE.Group();
   /** Kutu: x, z merkez; y alt yüz */
   box(w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(Math.max(w, 0.005), Math.max(h, 0.005), Math.max(d, 0.005)), m);
+    const W = Math.max(w, 0.005), H = Math.max(h, 0.005), D = Math.max(d, 0.005);
+    // döşemeli parçalar (minder, yatak, yastık) yuvarlatılmış kenarlı
+    const rad = SOFT.has(m) ? Math.min(0.05, Math.min(W, H, D) * 0.3) : 0;
+    const geo = rad > 0.008 ? new RoundedBoxGeometry(W, H, D, 2, rad) : new THREE.BoxGeometry(W, H, D);
+    const tile = m.userData?.tile as number | undefined;
+    if (tile) worldUV(geo, new THREE.Vector3(x, y + h / 2, z), tile);
+    const mesh = new THREE.Mesh(geo, m);
     mesh.position.set(x, y + h / 2, z);
     this.g.add(mesh);
     return mesh;
@@ -74,6 +99,7 @@ class Kit {
 }
 
 function build(kind: FurnitureKind, w: number, d: number, f: Furniture): THREE.Group {
+  ensureTextures();
   const k = new Kit();
   const B = k.box.bind(k), Cy = k.cyl.bind(k);
   const front = d / 2, back = -d / 2;
