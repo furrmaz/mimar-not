@@ -2,12 +2,14 @@
 import { useMemo, useState } from "react";
 import type { FloorLayout } from "../geometry/layout";
 import type { Furniture } from "../geometry/furniture";
+import type { BuildingLayout } from "../geometry/layout";
 import { furnitureCounts, interiorChecks, lightingPlan } from "../geometry/interior";
+import { SmartHomeTab } from "./SmartHomeTab";
 
-type Tab = "denetim" | "isik" | "liste";
+type Tab = "denetim" | "isik" | "liste" | "akilli";
 const nf = (v: number, d = 0) => v.toLocaleString("tr-TR", { maximumFractionDigits: d, minimumFractionDigits: d });
 
-export function InteriorPanel({ floor, items, onPick, onClose }: { floor: FloorLayout; items: Furniture[]; onPick: (itemId: string | undefined) => void; onClose: () => void }) {
+export function InteriorPanel({ floor, items, onPick, onClose, layout, projectName }: { floor: FloorLayout; items: Furniture[]; onPick: (itemId: string | undefined) => void; onClose: () => void; /** Akıllı ev sekmesi için (bina geneli) */ layout?: BuildingLayout; projectName?: string }) {
   const [tab, setTab] = useState<Tab>("denetim");
   const issues = useMemo(() => interiorChecks(floor, items), [floor, items]);
   const light = useMemo(() => lightingPlan(floor, items), [floor, items]);
@@ -23,6 +25,7 @@ export function InteriorPanel({ floor, items, onPick, onClose }: { floor: FloorL
           </button>
           <button role="tab" aria-selected={tab === "isik"} className={`seg-btn ${tab === "isik" ? "on" : ""}`} onClick={() => setTab("isik")}>Aydınlatma</button>
           <button role="tab" aria-selected={tab === "liste"} className={`seg-btn ${tab === "liste" ? "on" : ""}`} onClick={() => setTab("liste")}>Mobilya listesi</button>
+          {layout && <button role="tab" aria-selected={tab === "akilli"} className={`seg-btn ${tab === "akilli" ? "on" : ""}`} onClick={() => setTab("akilli")}>Akıllı ev</button>}
         </div>
         <button className="btn ghost small" onClick={onClose} aria-label="Paneli kapat">✕</button>
       </div>
@@ -68,6 +71,7 @@ export function InteriorPanel({ floor, items, onPick, onClose }: { floor: FloorL
             </table>
           ) : <p className="muted small">Bu katta mobilya yok.</p>
         )}
+        {tab === "akilli" && layout && <SmartHomeTab layout={layout} level={floor.level} projectName={projectName ?? "Proje"} />}
       </div>
     </div>
   );

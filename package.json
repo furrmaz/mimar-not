@@ -24,6 +24,7 @@
     "test:interior": "tsx scripts/test-interior.ts",
     "test:audit": "tsx scripts/test-audit.ts",
     "test:sheets": "tsx scripts/test-sheets.ts",
+    "test:smarthome": "tsx scripts/test-smarthome.ts",
     "site:images": "node scripts/fetch-site-images.mjs"
   },
   "license": "UNLICENSED",
