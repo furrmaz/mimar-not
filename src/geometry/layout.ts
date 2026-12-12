@@ -836,7 +836,16 @@ function placeBandDeep(
   // 0.5 m'lik WC'leri, 0.9 m'lik banyoları yerine hepsi biraz dar ama kullanılabilir kalır
   const msum = mins.reduce((s, v) => s + v, 0);
   if (msum > band.w * 1.2 + 0.01) return false;
-  if (msum > band.w) mins = mins.map((v) => (v * band.w) / msum);
+  if (msum > band.w) {
+    // önce cephe odalarının asgarisi küçülür (ıslak hacimler asgari genişliğini korusun), yetmezse hepsi
+    const fmin = facade.map((f) => (MIN_WIDTH[f.type] ?? 2.6) * (f.type === "antre" ? 1.05 : 0.85));
+    const inn = facade.map(innerNeed);
+    let k = 1;
+    for (let it = 0; it < 30 && facade.reduce((t, f, i) => t + Math.max(inn[i], fmin[i] * k), 0) > band.w; it++) k *= 0.97;
+    mins = facade.map((f, i) => Math.max(inn[i], fmin[i] * k));
+    const m2 = mins.reduce((t, v) => t + v, 0);
+    if (m2 > band.w) mins = mins.map((v) => (v * band.w) / m2);
+  }
   let widths = facade.map((f, i) => Math.max(mins[i], f.area / dT));
   for (let iter = 0; iter < 8; iter++) {
     const sum = widths.reduce((s, v) => s + v, 0);
@@ -883,8 +892,13 @@ function placeBandDeep(
       let tot = ws.reduce((t, v) => t + v, 0);
       const acc = s.some((r) => r.type === "yemek") ? 0 : ACCESS;
       if (tot > w - acc) {
-        const k = (w - acc) / tot;
-        for (let i = 0; i < ws.length; i++) ws[i] = round2(ws[i] * k);
+        // önce asgari genişliğin üstündeki paylar küçülür (banyo 1.9 m'nin altına inmesin), yetmezse hepsi
+        const mw = s.map((r) => Math.min(MIN_WIDTH[r.type] ?? 1.4, sw(r)));
+        const over = tot - (w - acc);
+        const slack = ws.map((v, i) => v - mw[i]);
+        const ss = slack.reduce((t, v) => t + v, 0);
+        if (ss >= over) for (let i = 0; i < ws.length; i++) ws[i] = round2(ws[i] - (over * slack[i]) / ss);
+        else { const k = (w - acc) / tot; for (let i = 0; i < ws.length; i++) ws[i] = round2(ws[i] * k); }
         tot = ws.reduce((t, v) => t + v, 0);
       }
       // ebeveyn odası önünde giriş holü en az ACCESS; daha genişse giyinme / banyo büyür (koridor israfı olmasın)
@@ -991,8 +1005,11 @@ function makeOpenings(rooms: PlacedRoom[], ctx: Ctx, id: (p: string) => string):
     neighbours.sort((a, b) => pref(a.n) - pref(b.n) || b.e.len - a.e.len);
     const { e } = neighbours[0];
     const dw = doorWidth(r);
+    // yan duvardaki kapı hol tarafındaki uca (cephe köşesine konunca mutfak tezgâhını, yatak başını kesiyordu)
+    const hallSide = e.orient === "v" && (r.band === "front" ? r.rect.y + r.rect.h <= hallBand.y + 0.01 : r.rect.y >= hallBand.y + hallBand.h - 0.01) && e.len > dw + 0.6;
+    const dc = hallSide ? (r.band === "front" ? e.b - 0.15 - dw / 2 - 0.05 : e.a + 0.15 + dw / 2 + 0.05) : r.band === "front" && e.orient === "v" && e.len > dw + 0.6 ? e.b - 0.15 - dw / 2 - 0.05 : e.a + 0.15 + dw / 2 + 0.05;
     ops.push({
-      id: id("k"), kind: "door", orient: e.orient, line: e.line, center: e.a + 0.15 + dw / 2 + 0.05, width: dw, sill: 0, head: 2.1,
+      id: id("k"), kind: "door", orient: e.orient, line: e.line, center: dc, width: dw, sill: 0, head: 2.1,
       exterior: false, swing: e.orient === "h" ? (r.rect.y < e.line ? -1 : 1) : r.rect.x < e.line ? -1 : 1,
     });
     doored.add(r.id);
@@ -1634,7 +1651,8 @@ function houseLayout(program: Program, design: DesignOptions): BuildingLayout | 
       if (viaNeighbour(r)) return 99;
       if (t === "mutfak") return r.type === "kiler" ? 0 : STORE.includes(r.type) ? 2 : r.type === "camasir" ? 3 : 99;
       if (t && WET.includes(t)) return STORE.includes(r.type) ? 4 : 99;
-      return r.type === "kiler" || r.type === "depo" ? 1 : r.type === "teknik" ? 2 : r.type === "wc" ? 3 : r.type === "camasir" ? 4 : 99;
+      // WC merdiven arkasındaki cepte holle teması olmadan yemek / salon gibi bir mekâna açılıyordu: cebe alınmaz
+      return r.type === "kiler" || r.type === "depo" ? 1 : r.type === "teknik" ? 2 : r.type === "camasir" ? 4 : 99;
     };
     let best: { r: Room; src: Room[]; v: number } | null = null;
     for (const src of [band, other]) {

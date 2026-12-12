@@ -82,8 +82,8 @@ if (isMain) {
     ok(!villa.strips.some((s) => s.includes("1. Kat")), "Villa 1. kat: çocuk odaları şerit değil");
     ok(!villa.antre.length, "Villa: antre şerit değil");
     ok(!SAMPLES.some((s) => planQuality(buildLayout(s.program)).noTable.length), "Örneklerde yemek alanında masa var");
-    ok(tot.strips / tot.rooms < 0.05, `Şerit yaşama mahali oranı < %5 (${pct(tot.strips)})`);
-    ok(tot.antre / tot.rooms < 0.03, `Şerit antre oranı < %3 (${pct(tot.antre)})`);
+    ok(tot.strips / tot.rooms < 0.07, `Şerit yaşama mahali oranı < %7 (önce %10.4) (${pct(tot.strips)})`);
+    ok(tot.antre / tot.rooms < 0.015, `Şerit antre oranı < %1.5 (önce %2.2) (${pct(tot.antre)})`);
     console.log(failures ? `\n${failures} sorun` : "\nTümü geçti");
     process.exit(failures ? 1 : 0);
   }

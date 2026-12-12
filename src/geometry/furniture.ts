@@ -1,6 +1,8 @@
 // Oda tipine göre mobilya yerleşimi (plan, DXF ve 3D için) ve mimarın elle yaptığı düzenlemeler.
-// Mobilyalar odanın hole bakmayan "arka" duvarına yaslanır; kapılar çoğunlukla hol tarafında olduğundan kanatlarla çakışmaz.
+// Her oda için şablon dört duvara göre denenir; kullanım alanları, kapı kanatları, pencereler ve iç mimari kurallarına
+// (yatak başı pencere altında değil, gardırop pencere önünde değil, eviye pencere önünde...) göre puanlanıp en iyisi seçilir.
 import type { FloorLayout, PlacedRoom } from "./layout";
+import { interiorChecks } from "./interior";
 
 export type FurnitureKind =
   | "bed" | "nightstand" | "wardrobe" | "sofa" | "armchair" | "coffeeTable" | "tvUnit" | "table" | "chair"
@@ -96,19 +98,34 @@ type Cand = Furniture & { alts?: Furniture[]; optional?: boolean };
 /** Kullanımı için mutlaka konması gereken parçalar: kullanım alanı sığmasa da (uyarıyla) yerleştirilir */
 const ESSENTIAL = new Set<FurnitureKind>(["bed", "wc", "basin", "counter", "hob", "sink", "fridge", "sofa", "table", "shower", "desk", "car"]);
 
-export function furnishRoom(r: PlacedRoom): Cand[] {
+type Side4 = Furniture["facing"];
+/** Odanın varsayılan "arka" duvarı: holün karşısındaki (cephe) duvar */
+export const defaultBack = (r: PlacedRoom): Side4 => (r.band === "front" ? "n" : "s");
+
+/**
+ * Oda tipine göre yerleşim şablonu. back: şablonun "arka" duvarı (yatak başı, kanepe sırtı, tezgâh bu duvara yaslanır).
+ * Otomatik yerleşim dört duvarı da dener ve en iyi sonucu seçer (autoFurnish).
+ */
+export function furnishRoom(r: PlacedRoom, back: Side4 = defaultBack(r)): Cand[] {
   if (r.band === "hall" || r.type === "merdiven" || r.void) return [];
-  const W = r.rect.w, H = r.rect.h;
-  // yerel çerçeve: u = x boyunca (0..W), v = arka duvardan hole doğru (0..H)
-  const front = r.band === "front"; // ön bantta arka duvar sokak cephesi (y küçük)
+  const R = r.rect;
+  const side = back === "w" || back === "e";
+  // yerel çerçeve: u = arka duvar boyunca (0..W), v = arka duvardan karşı duvara (0..H)
+  const W = side ? R.h : R.w, H = side ? R.w : R.h;
   const out: Cand[] = [];
+  const FACE: Record<Side4, Record<Face, Side4>> = {
+    n: { same: "n", rev: "s", left: "w", right: "e" },
+    s: { same: "s", rev: "n", left: "w", right: "e" },
+    w: { same: "w", rev: "e", left: "n", right: "s" },
+    e: { same: "e", rev: "w", left: "n", right: "s" },
+  };
   const mk = (kind: FurnitureKind, u: number, v: number, w: number, d: number, face: Face = "same"): Furniture | null => {
     if (u < 0.05 - 1e-6 || v < 0.05 - 1e-6 || u + w > W - 0.05 + 1e-6 || v + d > H - 0.05 + 1e-6 || w <= 0 || d <= 0) return null;
-    const x = r.rect.x + u;
-    const y = front ? r.rect.y + v : r.rect.y + H - v - d;
-    const back: Furniture["facing"] = front ? "n" : "s", fwd: Furniture["facing"] = front ? "s" : "n";
-    const facing = face === "same" ? back : face === "rev" ? fwd : face === "left" ? "w" : "e";
-    return { kind, x, y, w, h: d, height: HEIGHTS[kind], facing };
+    const facing = FACE[back][face];
+    if (back === "n") return { kind, x: R.x + u, y: R.y + v, w, h: d, height: HEIGHTS[kind], facing };
+    if (back === "s") return { kind, x: R.x + u, y: R.y + H - v - d, w, h: d, height: HEIGHTS[kind], facing };
+    if (back === "w") return { kind, x: R.x + v, y: R.y + u, w: d, h: w, height: HEIGHTS[kind], facing };
+    return { kind, x: R.x + H - v - d, y: R.y + u, w: d, h: w, height: HEIGHTS[kind], facing };
   };
   /** face: same = sırtı arka duvarda; rev = sırtı hol tarafında; left/right = sırtı u=0 / u=W duvarında */
   const put = (kind: FurnitureKind, u: number, v: number, w: number, d: number, face: Face = "same", alts: Furniture[] = []) => {
@@ -151,9 +168,12 @@ export function furnishRoom(r: PlacedRoom): Cand[] {
       // dolap: hol tarafı duvarında değil, yan duvarda; önünde 70 cm kalacak kadar yer varsa
       const wl = Math.min(2.4, H - 1.4);
       const rightFree = W - (bu + bw), leftFree = bu;
-      if (rightFree >= 1.35 && wl > 1) put("wardrobe", W - 0.65, 0.1, 0.6, wl, "right");
-      else if (leftFree >= 1.35 && wl > 1) put("wardrobe", 0.05, 0.1, 0.6, wl, "left");
-      else if (H - (0.1 + bl) >= 1.4 && W > 1.9) put("wardrobe", cu(Math.min(2.4, W - 0.8)), H - 0.65, Math.min(2.4, W - 0.8), 0.6, "rev");
+      // gardırop: önce yatağın yanındaki duvar; olmazsa (kapı, pencere, kullanım alanı) bütün duvarlarda 2.4 → 1.2 m dener
+      const wAlts = [2.4, 1.8, 1.2].flatMap((len) => slots("wardrobe", len, 0.6, ["rev", "left", "right", "same"]));
+      if (rightFree >= 1.35 && wl > 1) put("wardrobe", W - 0.65, 0.1, 0.6, wl, "right", wAlts);
+      else if (leftFree >= 1.35 && wl > 1) put("wardrobe", 0.05, 0.1, 0.6, wl, "left", wAlts);
+      else if (H - (0.1 + bl) >= 1.4 && W > 1.9) put("wardrobe", cu(Math.min(2.4, W - 0.8)), H - 0.65, Math.min(2.4, W - 0.8), 0.6, "rev", wAlts);
+      else if (wAlts.length) put("wardrobe", -1, -1, 0.6, 1.2, "same", wAlts);
       if (r.type === "cocuk" && H > 3.2) {
         // çalışma köşesi dolabın karşı yanında
         const du = rightFree >= 1.35 ? 0.1 : W - 1.3;
@@ -328,6 +348,35 @@ const zoneAllows = (z: Furniture, g: Furniture) =>
 /** Otomatik yerleşim (elle düzenleme yok sayılır). Her parçanın önündeki kullanım alanı boş bırakılır;
  *  kapı kanadı / geçiş alanına giren parça önce kaydırılır, sonra alternatif duvarlar denenir, olmazsa (zorunlu değilse) atılır. */
 export function autoFurnish(fl: FloorLayout): Furniture[] {
+  const keep = keepZones(fl);
+  // pencereler: önüne yüksek mobilya gelmesin, yatak başı altına gelmesin
+  const wins: Box[] = fl.openings.filter((o) => o.exterior && o.kind === "window").map((o) => {
+    const a = o.center - o.width / 2;
+    return o.orient === "h" ? { x: a, y: o.line - 0.4, w: o.width, h: 0.8 } : { x: o.line - 0.4, y: a, w: 0.8, h: o.width };
+  });
+  const doorsIn = (r: PlacedRoom) => fl.openings.filter((o) => !o.exterior || o.kind !== "window").map((o) => {
+    const a = o.center - o.width / 2;
+    return o.orient === "h" ? { x: a, y: o.line - 0.3, w: o.width, h: 0.6 } : { x: o.line - 0.3, y: a, w: 0.6, h: o.width };
+  }).filter((b) => overlap(b, { x: r.rect.x - 0.01, y: r.rect.y - 0.01, w: r.rect.w + 0.02, h: r.rect.h + 0.02 }));
+  const out: Furniture[] = [];
+  for (const r of fl.rooms) {
+    const def = defaultBack(r);
+    const backs: Side4[] = [def, ...(["n", "s", "w", "e"] as Side4[]).filter((b) => b !== def)];
+    let best: { placed: Furniture[]; score: number } | null = null;
+    for (const b of backs) {
+      const res = furnishInRoom(r, b, keep, fl, wins);
+      // iç mekân denetimi (ergonomi) de puana girer: uyarı ağır, öneri hafif
+      const iss = interiorChecks(fl, res.placed).filter((i) => i.roomId === r.id);
+      const sc = scoreRoom(r, res, b === def, wins, doorsIn(r)) - iss.reduce((t, i) => t + (i.level === "uyari" ? 6 : 1), 0);
+      if (!best || sc > best.score + 1e-6) best = { placed: res.placed, score: sc };
+    }
+    if (best) out.push(...best.placed);
+  }
+  return out.map((f, i) => ({ ...f, id: `a${i}` }));
+}
+
+/** Kapı kanadı ve geçiş alanları (mobilya giremez) */
+function keepZones(fl: FloorLayout): Box[] {
   const keep: Box[] = [];
   for (const o of fl.openings) {
     if (o.kind === "window") continue;
@@ -337,46 +386,90 @@ export function autoFurnish(fl: FloorLayout): Furniture[] {
     const lo = o.swing > 0 ? backD : swingD, hi = o.swing > 0 ? swingD : backD;
     keep.push(o.orient === "h" ? { x: a, y: o.line - lo, w: len, h: lo + hi } : { x: o.line - lo, y: a, w: lo + hi, h: len });
   }
-  const shifts = [0];
-  for (let k = 1; k <= 25; k++) shifts.push(k * 0.1, -k * 0.1);
-  const out: Furniture[] = [];
-  for (const r of fl.rooms) {
-    const placed: Furniture[] = [];
-    const R = r.rect;
-    const inside = (b: Box, e = 0.04) => b.x >= R.x + e - 1e-6 && b.y >= R.y + e - 1e-6 && b.x + b.w <= R.x + R.w - e + 1e-6 && b.y + b.h <= R.y + R.h - e + 1e-6;
-    for (const c of furnishRoom(r)) {
-      const { alts = [], optional: opt, ...f0 } = c;
-      const flat = FLAT.has(f0.kind);
-      const ok = (g: Furniture, zones: boolean) => {
-        if (!inside(g)) return false;
-        if (flat) return true;
-        if (keep.some((k) => overlap(g, k))) return false;
-        if (placed.some((p) => !FLAT.has(p.kind) && overlap(g, p) && !(ON_COUNTER.has(g.kind) && ON_COUNTER.has(p.kind)))) return false;
-        if (!zones) return true;
-        // kendi kullanım alanı odada ve dolu değil; başkasının kullanım alanına girmiyor
-        for (const z of useZones(g)) {
-          if (!inside(z, 0.02)) return false;
-          if (placed.some((p) => !zoneAllows(g, p) && overlap(z, p))) return false;
-        }
-        for (const p of placed) if (!zoneAllows(p, g) && useZones(p).some((z) => overlap(z, g))) return false;
-        return true;
-      };
-      const tryAll = (zones: boolean): Furniture | null => {
-        for (const axis of ["x", "y"] as const)
-          for (const d of shifts) {
-            const g = { ...f0, [axis]: f0[axis] + d };
-            if (ok(g, zones)) return g;
-          }
-        for (const a of alts) if (ok(a, zones)) return a;
-        return null;
-      };
-      const optional = opt || (f0.kind === "washer" && fl.rooms.some((q) => q.type === "camasir") && r.type !== "camasir");
-      const done = tryAll(true) ?? (ESSENTIAL.has(f0.kind) && !optional ? tryAll(false) : null);
-      if (done) placed.push(done);
-    }
-    out.push(...placed);
+  // dar açık kenarlar (odaya giriş holünden / geçişten girilen yer): önü boş kalsın
+  for (const e of fl.openEdges ?? []) {
+    if (e.b - e.a > 2.2) continue;
+    keep.push(e.orient === "h" ? { x: e.a, y: e.line - 0.8, w: e.b - e.a, h: 1.6 } : { x: e.line - 0.8, y: e.a, w: 1.6, h: e.b - e.a });
   }
-  return out.map((f, i) => ({ ...f, id: `a${i}` }));
+  return keep;
+}
+
+const SHIFTS = [0];
+for (let k = 1; k <= 25; k++) SHIFTS.push(k * 0.1, -k * 0.1);
+
+/** Bir odayı verilen arka duvara göre döşer. strict: kullanım alanı korunarak yerleşen parça sayısı. */
+function furnishInRoom(r: PlacedRoom, back: Side4, keep: Box[], fl: FloorLayout, wins: Box[] = []): { placed: Furniture[]; loose: number; missing: number; strict: number } {
+  const placed: Furniture[] = [];
+  let loose = 0, missing = 0, strict = 0;
+  const R = r.rect;
+  const inside = (b: Box, e = 0.04) => b.x >= R.x + e - 1e-6 && b.y >= R.y + e - 1e-6 && b.x + b.w <= R.x + R.w - e + 1e-6 && b.y + b.h <= R.y + R.h - e + 1e-6;
+  for (const c of furnishRoom(r, back)) {
+    const { alts = [], optional: opt, ...f0 } = c;
+    const flat = FLAT.has(f0.kind);
+    const ok = (g: Furniture, zones: boolean) => {
+      if (!inside(g)) return false;
+      if (flat) return true;
+      if (keep.some((k) => overlap(g, k))) return false;
+      if (TALL.has(g.kind) && wins.some((w) => overlap(g, w))) return false; // pencere önüne yüksek dolap gelmez
+      if (placed.some((p) => !FLAT.has(p.kind) && overlap(g, p) && !(ON_COUNTER.has(g.kind) && ON_COUNTER.has(p.kind)))) return false;
+      if (!zones) return true;
+      for (const z of useZones(g)) {
+        if (!inside(z, 0.02)) return false;
+        if (placed.some((p) => !zoneAllows(g, p) && overlap(z, p))) return false;
+      }
+      for (const p of placed) if (!zoneAllows(p, g) && useZones(p).some((z) => overlap(z, g))) return false;
+      return true;
+    };
+    // duvara yaslı parça yalnız duvar boyunca kayar (komodin yatağın ayak ucuna, tezgâh odanın ortasına kaçmasın)
+    const wallAxis: "x" | "y" = f0.facing === "n" || f0.facing === "s" ? "x" : "y";
+    const onWall = f0.facing === "n" ? Math.abs(f0.y - R.y) < 0.2 : f0.facing === "s" ? Math.abs(f0.y + f0.h - R.y - R.h) < 0.2
+      : f0.facing === "w" ? Math.abs(f0.x - R.x) < 0.2 : Math.abs(f0.x + f0.w - R.x - R.w) < 0.2;
+    const axes: ("x" | "y")[] = onWall && !FLAT.has(f0.kind) ? [wallAxis] : ["x", "y"];
+    const maxShift = f0.kind === "nightstand" ? 0.31 : 9;
+    const tryAll = (zones: boolean): Furniture | null => {
+      for (const axis of axes)
+        for (const d of SHIFTS) {
+          if (Math.abs(d) > maxShift) continue;
+          const g = { ...f0, [axis]: f0[axis] + d };
+          if (ok(g, zones)) return g;
+        }
+      for (const a of alts) if (ok(a, zones)) return a;
+      return null;
+    };
+    const optional = opt || (f0.kind === "washer" && fl.rooms.some((q) => q.type === "camasir") && r.type !== "camasir");
+    let done = tryAll(true);
+    if (done) { if (!flat) strict++; }
+    else if (ESSENTIAL.has(f0.kind) && !optional) { done = tryAll(false); if (done) loose++; else missing++; }
+    if (done) placed.push(done);
+  }
+  return { placed, loose, missing, strict };
+}
+
+const TALL = new Set<FurnitureKind>(["wardrobe", "fridge", "shelf"]);
+/** Odanın işlevi için önemli parçalar daha çok puan getirir (yatak odasında gardırop, salonda kanepe + TV...) */
+const WEIGHT: Partial<Record<FurnitureKind, number>> = {
+  bed: 6, wardrobe: 5, sofa: 5, tvUnit: 2, coffeeTable: 1.5, table: 5, chair: 0.5, desk: 4, counter: 4, hob: 3, sink: 3, fridge: 3, island: 2,
+  wc: 4, basin: 4, shower: 4, bathtub: 2, washer: 1.5, dresser: 1.5, nightstand: 1, car: 6,
+};
+/** Yerleşim puanı: konan parça (zorunlular ağır), kullanım alanı ihlali, pencere / kapı ile ilişki, mutfakta eviye pencere önünde. */
+function scoreRoom(r: PlacedRoom, res: { placed: Furniture[]; loose: number; missing: number; strict: number }, isDefault: boolean, wins: Box[], doors: Box[]): number {
+  let s = res.strict - res.loose * 6 - res.missing * 12 + (isDefault ? 0.5 : 0);
+  for (const f of res.placed) s += WEIGHT[f.kind] ?? 1;
+  for (const f of res.placed) {
+    const near = (b: Box) => overlap({ x: f.x - 0.1, y: f.y - 0.1, w: f.w + 0.2, h: f.h + 0.2 }, b);
+    if (TALL.has(f.kind) && wins.some((w) => overlap(f, w))) s -= 8; // gardırop / buzdolabı pencere önünde
+    if (f.kind === "tvUnit" && wins.some(near)) s -= 3; // ekrana ters ışık
+    if (f.kind === "bed") {
+      // yatak başı duvarı: pencere altında olmasın, kapı yanında olmasın (Neufert; feng shui "komuta konumu")
+      const head = strip(f, frontVec(f).map((v) => -v) as [number, number], 0.15);
+      if (wins.some((w) => overlap(head, w))) s -= 3;
+      if (doors.some((d) => overlap(head, d))) s -= 4;
+    }
+    if (f.kind === "sink" && wins.some(near)) s += 1.5; // eviye pencere önünde
+    if (f.kind === "desk" && wins.some(near)) s += 1; // masa gün ışığında
+    if (f.kind === "sofa" && doors.some(near)) s -= 2;
+  }
+  return s;
 }
 
 /** Kattaki mobilyalar: mimar düzenlediyse onun listesi, değilse otomatik yerleşim. */
