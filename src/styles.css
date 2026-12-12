@@ -586,3 +586,13 @@ table.takeoff td.num { white-space: nowrap; }
 .audit-list .where { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .mep-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin: 6px 0; }
 .mep-legend i { display: inline-block; width: 22px; height: 0; vertical-align: middle; margin-right: 4px; }
+/* İç mekân paneli: Akıllı ev (Youvam) */
+.sh-tab { display: grid; gap: 8px; }
+.sh-tab p { margin: 0; }
+.sh-pkgs { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+.sh-pkg, .sh-scope label { display: flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer; }
+.sh-scope { display: flex; gap: 12px; }
+.sh-totals tfoot td { font-weight: 600; }
+.sh-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sh-partner a { color: var(--accent, inherit); }
+.sh-tab .tiny { font-size: 10.5px; }
