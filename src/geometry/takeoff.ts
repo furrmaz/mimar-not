@@ -6,12 +6,33 @@ import { structurePlan } from "./structure";
 
 export interface TakeoffItem { id: string; group: string; name: string; qty: number; unit: string; price: number; note?: string }
 
-/** Örnek birim fiyatlar (₺, malzeme + işçilik). Güncel piyasa ve Bakanlık birim fiyatlarıyla değiştirin. */
+/** Fiyatların geçerli olduğu dönem (raporlarda yazılır). */
+export const PRICE_DATE = "Aralık 2026";
+
+/**
+ * Varsayılan birim fiyatlar (₺, malzeme + işçilik + yüklenici genel gideri, KDV hariç), Aralık 2026 Marmara piyasası,
+ * standart kalite. Dayanak: Bakanlık 2026 yapı yaklaşık birim maliyetleri (III-B 21.050, III-C 23.400 ₺/m², Ocak 2026)
+ * ve TÜİK inşaat maliyet endeksinin yıllık %31,9 artışı (Ekim 2026). Ofis kendi fiyatını girer.
+ */
 export const DEFAULT_PRICES: Record<string, number> = {
+  kazi: 650, temel: 16000, betonarme: 17500, dis_duvar: 1900, ic_duvar: 1300, siva_boya: 1050, cephe: 3200,
+  cati: 4400, dograma: 14500, ic_kapi: 18000, dis_kapi: 60000, zemin: 2600, islak: 85000, mutfak: 240000,
+  merdiven: 120000, korkuluk: 6500, tesisat: 8500, asansor: 1850000,
+};
+
+/** v0.27 ve öncesinin örnek fiyatları: kullanıcı değiştirmediyse yeni fiyatlara yükseltilir. */
+export const OLD_DEFAULT_PRICES: Record<string, number> = {
   kazi: 450, temel: 11000, betonarme: 12500, dis_duvar: 1400, ic_duvar: 950, siva_boya: 750, cephe: 2400,
   cati: 3200, dograma: 11000, ic_kapi: 14000, dis_kapi: 45000, zemin: 1900, islak: 60000, mutfak: 180000,
   merdiven: 90000, korkuluk: 4500, tesisat: 6500, asansor: 1400000,
 };
+
+/** Kayıtlı fiyatlardan eski örnek değerde kalanları yeni varsayılana çevirir. */
+export function upgradePrices(saved: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = { ...DEFAULT_PRICES };
+  for (const [k, v] of Object.entries(saved)) if (Number.isFinite(v) && v > 0 && v !== OLD_DEFAULT_PRICES[k]) out[k] = v;
+  return out;
+}
 
 const WET = ["banyo", "wc", "camasir"];
 

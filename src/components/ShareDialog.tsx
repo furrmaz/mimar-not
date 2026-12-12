@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import type { Program } from "../shared/schema";
-import { CloudError, createShare, deleteShare, fmtDate, listShares, requestAccountDialog, shareComments, shareUrl, signedIn, type ShareComment, type ShareRow } from "../cloud";
+import { buildLayout } from "../geometry/layout";
+import { blockView } from "../geometry/blocks";
+import { QUALITY, costNotes, costReport, loadCostSettings } from "../geometry/costreport";
+import { costBlocksOf } from "./AreasPanel";
+import { CloudError, type ShareOpts, createShare, deleteShare, fmtDate, listShares, requestAccountDialog, shareComments, shareUrl, signedIn, type ShareComment, type ShareRow } from "../cloud";
+
+const OPT_KEY = "planhane.share.opts";
 
 /** Müşteriyle paylaş: salt okunur bağlantı oluşturur, yorumları gösterir. */
 export function ShareDialog({ program, projectId, onClose }: { program: Program; projectId: string; onClose: () => void }) {
@@ -10,6 +16,25 @@ export function ShareDialog({ program, projectId, onClose }: { program: Program;
   const [copied, setCopied] = useState(false);
   const [comments, setComments] = useState<Record<string, ShareComment[]>>({});
   const mine = rows?.find((r) => r.projectId === projectId) ?? null;
+  const [opt, setOpt] = useState<{ cost: boolean; smart: boolean }>(() => { try { return { cost: false, smart: true, ...JSON.parse(localStorage.getItem(OPT_KEY) ?? "{}") }; } catch { return { cost: false, smart: true }; } });
+  // var olan bağlantının seçenekleri sunucudakiyle gösterilir
+  useEffect(() => {
+    if (!mine) return;
+    try { const o = mine.opts ? JSON.parse(mine.opts) as { cost?: unknown; smart?: boolean } : {}; setOpt({ cost: !!o.cost, smart: !!o.smart }); } catch { /* yok say */ }
+  }, [mine?.token, mine?.opts]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shareOpts = (o = opt): ShareOpts => {
+    const out: ShareOpts = {};
+    if (o.smart) out.smart = true;
+    if (o.cost) {
+      try {
+        const view = blockView(program);
+        const L = buildLayout(view);
+        const r = costReport(costBlocksOf(view, L), loadCostSettings());
+        out.cost = { low: r.low, high: r.high, perM2: r.perM2, gross: r.gross, quality: QUALITY[r.quality].label, priceDate: r.priceDate, groups: [...r.groups, ...(r.contingency > 0 ? [{ group: "Genel giderler", total: r.contingency }] : [])], excluded: costNotes(r).excluded };
+      } catch { /* maliyet hesaplanamazsa gönderilmez */ }
+    }
+    return out;
+  };
 
   const load = async () => {
     try {
@@ -27,9 +52,19 @@ export function ShareDialog({ program, projectId, onClose }: { program: Program;
     setBusy(true); setErr(null);
     try {
       // görüşme notları, görseller ve geçmiş paylaşılmaz; yalnız bina programı gider
-      await createShare(program, projectId, program.projectName);
+      await createShare(program, projectId, program.projectName, shareOpts());
       await load();
     } catch (e) { setErr(e instanceof CloudError ? e.message : "Bağlantı oluşturulamadı."); }
+    finally { setBusy(false); }
+  };
+  const toggle = async (k: "cost" | "smart", v: boolean) => {
+    const next = { ...opt, [k]: v };
+    setOpt(next);
+    try { localStorage.setItem(OPT_KEY, JSON.stringify(next)); } catch { /* yok say */ }
+    if (!mine) return;
+    setBusy(true); setErr(null);
+    try { await createShare(program, projectId, program.projectName, shareOpts(next)); await load(); }
+    catch (e) { setErr(e instanceof CloudError ? e.message : "Bağlantı güncellenemedi."); }
     finally { setBusy(false); }
   };
   const close = async (token: string) => {
@@ -48,6 +83,10 @@ export function ShareDialog({ program, projectId, onClose }: { program: Program;
       <div className="modal share-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-labelledby="share-title">
         <h2 id="share-title">Müşteriyle paylaş</h2>
         <p className="muted small" style={{ margin: 0 }}>Müşteriniz bağlantıyı telefonundan ya da bilgisayarından açar; sunum turunu izler (havadan, cepheler, odalar, gün batımı, gece), odaların içinde gezer, planlara ve cephelere bakar, plan üstüne işaretleyerek yorum bırakır. Giriş yapması gerekmez. Görüşme notlarınız ve görselleriniz paylaşılmaz.</p>
+        <div className="share-opts">
+          <label className="check"><input type="checkbox" checked={opt.cost} disabled={busy} onChange={(e) => void toggle("cost", e.target.checked)} /> Yaklaşık maliyet özetini göster <span className="muted small">(toplam aralık, m² başına, dağılım; birim fiyatlarınız gönderilmez)</span></label>
+          <label className="check"><input type="checkbox" checked={opt.smart} disabled={busy} onChange={(e) => void toggle("smart", e.target.checked)} /> Akıllı ev sekmesi ve “Akıllı ev teklifi al” <span className="muted small">(Youvam; teklif talebi referans kodunuzla gelir)</span></label>
+        </div>
         {rows === null && <p className="muted">Yükleniyor…</p>}
         {rows !== null && !mine && <button className="btn" disabled={busy} onClick={publish}>{busy ? "Oluşturuluyor…" : "Paylaşım bağlantısı oluştur"}</button>}
         {mine && (

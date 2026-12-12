@@ -20,6 +20,8 @@ export interface Project {
   history?: { program: Program; label: string; at: number }[];
   /** Plan üstü notlar (mimarın ve müşterinin) */
   planNotes?: PlanNote[];
+  /** Ekipte ortak proje: sunucudaki kimlik ve bu kopyanın dayandığı sürüm */
+  team?: { id: string; head: number };
 }
 
 /** Plan üstüne bırakılan not: nokta (w/h yok) ya da kutu. Planhane'ye toplu düzeltme olarak gönderilir. */

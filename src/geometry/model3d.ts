@@ -13,14 +13,16 @@ import { floorRects, openingFacing, slabCells, unionCells } from "./massing";
 import type { Rect } from "./layout";
 import { structurePlan } from "./structure";
 import { mepPlan } from "./mep";
+import { SMART_COLORS, smartMarkers, type SmartMarker } from "./smarthome";
 
 /** 3D katmanları: ayrık görünümde ve katman listesinde tek tek açılıp kapanır */
-export type LayerId = "tasiyici" | "doseme" | "duvar" | "mobilya" | "tesisat" | "cati" | "cevre";
+export type LayerId = "tasiyici" | "doseme" | "duvar" | "mobilya" | "tesisat" | "akilli" | "cati" | "cevre";
 export const LAYERS: { id: LayerId; label: string; color: string; on: boolean }[] = [
   { id: "cati", label: "Çatı", color: "#7b4a36", on: true },
   { id: "duvar", label: "Duvar ve doğrama", color: "#d9cfbd", on: true },
   { id: "tasiyici", label: "Taşıyıcı (kolon, kiriş)", color: "#8f9bab", on: false },
   { id: "tesisat", label: "Tesisat (şaft, su, elektrik)", color: "#2f7fd8", on: false },
+  { id: "akilli", label: "Akıllı ev cihazları (Youvam)", color: "#10b981", on: false },
   { id: "mobilya", label: "Mobilya", color: "#b08a63", on: true },
   { id: "doseme", label: "Döşeme ve merdiven", color: "#bdb7ad", on: true },
   { id: "cevre", label: "Arsa ve peyzaj", color: "#9bbf7a", on: true },
@@ -345,6 +347,7 @@ export function buildModel(L: BuildingLayout, opts: ModelOptions, site?: { width
   const layers = { ...defaultLayers(), ...(opts.layers ?? {}) };
   const explode = Math.max(0, opts.explode ?? 0);
   const floorGroups: THREE.Group[] = [];
+  let smartList: SmartMarker[] | undefined;
   for (const f of visible) {
     const grp = new THREE.Group();
     grp.name = f.name;
@@ -354,6 +357,7 @@ export function buildModel(L: BuildingLayout, opts: ModelOptions, site?: { width
     addFloor(grp, L, f, cut, !!opts.furniture, !!(opts.realistic || opts.furniture), !!opts.lights && !cut);
     if (layers.tasiyici) grp.add(structureMesh(L, f));
     if (layers.tesisat) grp.add(mepMesh(L, f));
+    if (layers.akilli) grp.add(smartMesh(L, f, smartList ??= smartMarkers(L)));
     root.add(grp);
     floorGroups.push(grp);
   }
@@ -492,6 +496,39 @@ function mepMesh(L: BuildingLayout, f: FloorLayout): THREE.Group {
     if (pt.kind === "pano") g.add(box(0.4, 0.6, 0.12, MEP_MATS.pano, pt.x, f.z + 1.6, pt.y, pt.label));
     else g.add(box(0.45, 0.75, 0.35, MEP_MATS.kombi, pt.x, f.z + 1.55, pt.y, pt.label));
   }
+  return g;
+}
+
+const smartMats = new Map<string, THREE.MeshStandardMaterial>();
+const smartMat = (c: string) => {
+  let m = smartMats.get(c);
+  if (!m) { m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.55, roughness: 0.35 }); smartMats.set(c, m); }
+  return m;
+};
+/** Akıllı ev cihazları: duvara takılanlar ince plaka, tavandakiler disk; seçilebilir adlarıyla */
+function smartMesh(L: BuildingLayout, f: FloorLayout, markers: SmartMarker[]): THREE.Group {
+  const g = new THREE.Group();
+  g.name = "Akıllı ev";
+  g.userData.layer = "akilli";
+  for (const m of markers) {
+    if (m.level !== f.level) continue;
+    const mat = smartMat(SMART_COLORS[m.pkg]);
+    const y = f.z + m.h;
+    let mesh: THREE.Mesh;
+    if (m.nx === 0 && m.ny === 0) {
+      mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.05, 20), mat);
+      mesh.position.set(m.x, m.h < 0.5 ? f.z + 0.03 : y - 0.02, m.y);
+    } else {
+      const big = m.kind === "panel" || m.kind === "interkom";
+      const w = big ? 0.28 : m.kind === "perde" ? 0.6 : 0.15, h = big ? 0.2 : m.kind === "perde" ? 0.09 : 0.15;
+      const geo = m.nx !== 0 ? new THREE.BoxGeometry(0.04, h, w) : new THREE.BoxGeometry(w, h, 0.04);
+      mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(m.x, y, m.y);
+    }
+    mesh.name = `${m.label} · ${m.room}`;
+    g.add(mesh);
+  }
+  void L;
   return g;
 }
 

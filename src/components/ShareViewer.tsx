@@ -8,8 +8,11 @@ import { getPublicShare, postShareComment, type PublicShare, type ShareComment }
 import { ThreeView } from "./ThreeView";
 import { PinOverlay } from "./PlanNotes";
 import { roomAt } from "../geometry/analysis";
+import { SMART_PACKAGES, smartHomePlan, smartMarkers } from "../geometry/smarthome";
+import { youvamDemoUrl, youvamWhatsappUrl } from "../partners/youvam";
+import { SmartLegend } from "./SmartLegend";
 
-type Tab = "3d" | "plan" | "cephe" | "vaziyet";
+type Tab = "3d" | "plan" | "cephe" | "vaziyet" | "maliyet" | "akilli";
 const NAME_KEY = "planhane.share.name";
 
 /** Müşteri görünümü: paylaşım bağlantısıyla açılan salt okunur proje (3D, planlar, cepheler, yorum). */
@@ -42,6 +45,12 @@ export function ShareViewer({ token }: { token: string }) {
   if (!layout) return <div className="share-page"><div className="share-empty"><p>Proje açılamadı. Mimarınızdan bağlantıyı güncellemesini isteyin.</p></div></div>;
 
   const fl = layout.floors[Math.min(floor, layout.floors.length - 1)];
+  const smart = data.smart ? smartHomePlan(layout) : null;
+  const marks = smart ? smartMarkers(layout, smart) : [];
+  const allPkgs = new Set(SMART_PACKAGES.map((p) => p.id));
+  const quote = smart ? youvamWhatsappUrl({ project: root!.projectName, office: data.office, ref: data.ref, typology: smart.typology, areaPerHome: smart.areaPerHome, homes: smart.homes, typologies: smart.typologies, packages: allPkgs, totals: smart.totals }) : "";
+  const tabs: [Tab, string][] = [["3d", "3D model"], ["plan", "Kat planları"], ["cephe", "Kesit ve cepheler"], ["vaziyet", "Vaziyet"], ...(data.cost ? [["maliyet", "Yaklaşık maliyet"] as [Tab, string]] : []), ...(smart ? [["akilli", "Akıllı ev"] as [Tab, string]] : [])];
+  const tlr = (v: number) => (Math.round(v / 10000) * 10000).toLocaleString("tr-TR") + " ₺";
   const total = areaTable(layout).total;
   const pinComment = async (p: { x: number; y: number; w?: number; h?: number }, t: string) => {
     setSending(true); setSent(null);
@@ -85,12 +94,13 @@ export function ShareViewer({ token }: { token: string }) {
         <div className="subtabs">{root!.blocks!.map((b, i) => <button key={i} className={block === i ? "active" : ""} onClick={() => { setBlock(i); setFloor(0); }}>{b.name}</button>)}</div>
       )}
       <nav className="tabs">
-        {([["3d", "3D model"], ["plan", "Kat planları"], ["cephe", "Kesit ve cepheler"], ["vaziyet", "Vaziyet"]] as [Tab, string][]).map(([id, label]) => (
+        {tabs.map(([id, label]) => (
           <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>{label}</button>
         ))}
       </nav>
       <div className="share-body">
         {tab === "3d" && <ThreeView layout={layout} program={view} viewer credits={[data.office].filter(Boolean)} />}
+        {tab === "3d" && smart && <div className="share-smart-strip"><span>Bu ev akıllı olabilir: ışık, perde, kilit ve güvenlik tek uygulamadan.</span><button className="link" onClick={() => setTab("akilli")}>Cihazları gör ve teklif al →</button></div>}
         {tab === "plan" && (
           <>
             <div className="subtabs">{layout.floors.map((f, i) => <button key={f.level} className={fl === f ? "active" : ""} onClick={() => setFloor(i)}>{f.name}</button>)}</div>
@@ -116,6 +126,42 @@ export function ShareViewer({ token }: { token: string }) {
           </>
         )}
         {tab === "vaziyet" && <div className="share-sheet" dangerouslySetInnerHTML={{ __html: sitePlanSVG(layout, view) }} />}
+        {tab === "maliyet" && data.cost && (
+          <section className="card share-cost">
+            <div className="cost-kpis">
+              <div className="big"><b>{tlr(data.cost.low)} – {tlr(data.cost.high)}</b><span>yaklaşık yapım maliyeti (KDV hariç)</span></div>
+              <div><b>{Math.round(data.cost.perM2).toLocaleString("tr-TR")} ₺/m²</b><span>{Math.round(data.cost.gross).toLocaleString("tr-TR")} m² brüt alan</span></div>
+              <div><b>{data.cost.quality}</b><span>malzeme kalitesi · {data.cost.priceDate} fiyatları</span></div>
+            </div>
+            <table className="sunum-table share-cost-table">
+              <tbody>{data.cost.groups.map((g) => <tr key={g.group}><td>{g.group}</td><td className="num">{tlr(g.total)}</td></tr>)}</tbody>
+            </table>
+            <p className="muted small">Dahil değil: {data.cost.excluded.join(", ")}. Ön tasarım çizimlerinden hesaplanan yaklaşık değerdir (± %10–15); kesin maliyet uygulama projesi ve yüklenici teklifleriyle belirlenir.</p>
+          </section>
+        )}
+        {tab === "akilli" && smart && (
+          <>
+            <section className="card share-smart">
+              <div>
+                <h3 style={{ margin: "0 0 4px" }}>Bu evi akıllı ev yapın</h3>
+                <p className="muted small" style={{ margin: 0 }}>Planınıza göre önerilen cihazlar: ışıklar ve perdeler telefondan, kapı şifreyle açılır, su ve gaz kaçağında uyarı gelir. Kurulumu mimarınızın çözüm ortağı Youvam yapar.</p>
+              </div>
+              <a className="btn primary" href={quote} target="_blank" rel="noreferrer">Akıllı ev teklifi al</a>
+            </section>
+            <div className="subtabs">{layout.floors.map((f, i) => <button key={f.level} className={fl === f ? "active" : ""} onClick={() => setFloor(i)}>{f.name}</button>)}</div>
+            <SmartLegend markers={marks} level={fl.level} note={false} />
+            <div className="share-sheet" dangerouslySetInnerHTML={{ __html: planSVG(layout, fl, view, { smart: marks }) }} />
+            <section className="card">
+              <h3>Önerilen cihazlar ({smart.totals.reduce((t, d) => t + d.count, 0)} adet)</h3>
+              <ul className="sh-totals">{smart.totals.map((d) => <li key={d.kind}><b>{d.count} ×</b> {d.label}</li>)}</ul>
+              <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+                <a className="btn primary" href={quote} target="_blank" rel="noreferrer">WhatsApp ile teklif iste</a>
+                <a className="btn ghost" href={youvamDemoUrl(data.ref)} target="_blank" rel="noreferrer">Canlı demoyu gör</a>
+              </div>
+              <p className="muted small">Ön listedir; kesin cihaz listesi ve fiyat yerinde keşifle belirlenir. 3D modelde “Katmanlar” menüsünden “Akıllı ev cihazları”nı açarak yerlerini görebilirsiniz.</p>
+            </section>
+          </>
+        )}
       </div>
       <section className="card share-comment-box">
         <h3>Görüşünüzü yazın</h3>

@@ -12,15 +12,26 @@ export interface Plan {
   render: number;
   features: string[];
   highlight?: boolean;
+  /** Ekipteki en çok kişi (sahip dahil); yoksa planSeats varsayılanı */
+  seats?: number;
 }
 
 export const DEFAULT_PLANS: Plan[] = [
   { id: "baslangic", label: "Başlangıç", priceTry: 3500, generate: 25, render: 10, features: ["Ayda 25 proje üretimi / düzeltme", "Ayda 10 gerçekçi render", "Tüm çizimler, DXF, IFC, PDF", "Windows, Android ve web"] },
-  { id: "profesyonel", label: "Profesyonel", priceTry: 7500, generate: 80, render: 40, highlight: true, features: ["Ayda 80 proje üretimi / düzeltme", "Ayda 40 gerçekçi render", "Çok bloklu site projeleri", "Öncelikli destek"] },
-  { id: "ofis", label: "Ofis", priceTry: 12000, generate: 250, render: 120, features: ["Ayda 250 proje üretimi / düzeltme", "Ayda 120 gerçekçi render", "Aynı hesapla birden çok cihaz", "Telefonla destek"] },
+  { id: "profesyonel", label: "Profesyonel", priceTry: 7500, generate: 80, render: 40, highlight: true, features: ["Ayda 80 proje üretimi / düzeltme", "Ayda 40 gerçekçi render", "Çok bloklu site projeleri", "3 kişilik ekip, ortak projeler", "Öncelikli destek"], seats: 3 },
+  { id: "ofis", label: "Ofis", priceTry: 12000, generate: 250, render: 120, features: ["Ayda 250 proje üretimi / düzeltme", "Ayda 120 gerçekçi render", "10 kişilik ofis ekibi, sürüm karşılaştırma", "Aynı hesapla birden çok cihaz", "Telefonla destek"], seats: 10 },
 ];
 
 export const TRIAL = { days: 7, generate: 3, render: 2 };
+
+/** Ekip kişi sınırı: plan alanı, yoksa plan kimliğine göre; denemede 3 kişi denenebilir */
+const SEAT_DEFAULTS: Record<string, number> = { baslangic: 1, profesyonel: 3, ofis: 10 };
+export function planSeats(status: string, plan: Plan | null): number {
+  if (status === "trial") return 3;
+  if (status !== "active" || !plan) return 1;
+  const v = Number(plan.seats);
+  return Number.isFinite(v) && v >= 1 ? Math.floor(v) : SEAT_DEFAULTS[plan.id] ?? 1;
+}
 
 // Ayarların okunduğu yer: varsayılan ortam değişkenleri; sunucu yönetim paneli ayarlarına bağlar (settings.ts).
 let read: (k: string) => string | undefined = (k) => process.env[k];

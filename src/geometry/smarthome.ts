@@ -151,3 +151,106 @@ export function youvamSizeOption(typology: string, area: number): string {
 }
 
 export const floorSmartRooms = (p: SmartHomePlan, level: number) => p.rooms.filter((r) => r.level === level);
+
+// ---------- Plan ve 3D işaretleri ----------
+
+/** Planda ve 3D'de gösterilen cihaz işareti: (x, y) dünya koordinatı (m), h döşemeden yükseklik, n duvar normali (tavan için 0,0). */
+export interface SmartMarker { level: number; kind: SmartDeviceKind; pkg: SmartPackage; label: string; room: string; x: number; y: number; h: number; nx: number; ny: number }
+
+/** Planda cihaz simgesindeki kısa harf */
+export const SMART_GLYPH: Record<SmartDeviceKind, string> = {
+  anahtar: "A", perde: "P", priz: "Pr", termostat: "T", duman: "D", gaz: "G", su: "Su", hareket: "H", kapiSensor: "M",
+  kilit: "K", interkom: "İ", panel: "E", gateway: "Z",
+};
+/** Paket renkleri (plan, 3D, lejant) */
+export const SMART_COLORS: Record<SmartPackage, string> = {
+  aydinlatma: "#f59e0b", iklim: "#ef4444", guvenlik: "#7c3aed", kilit: "#0f766e", interkom: "#2563eb", merkez: "#10b981",
+};
+
+/** Odanın kenarındaki açıklıklar (iç ya da dış), kinds verilmezse hepsi */
+function edgeOpenings(f: FloorLayout, r: PlacedRoom, kinds?: string[]) {
+  const a = r.rect, t = 0.35;
+  return f.openings.filter((o) => (!kinds || kinds.includes(o.kind)) && (o.orient === "h"
+    ? o.center > a.x && o.center < a.x + a.w && (Math.abs(o.line - a.y) < t || Math.abs(o.line - (a.y + a.h)) < t)
+    : o.center > a.y && o.center < a.y + a.h && (Math.abs(o.line - a.x) < t || Math.abs(o.line - (a.x + a.w)) < t)));
+}
+
+/** Akıllı ev ön planındaki her cihaz için plan / 3D konumu */
+export function smartMarkers(L: BuildingLayout, plan: SmartHomePlan = smartHomePlan(L)): SmartMarker[] {
+  const out: SmartMarker[] = [];
+  const ceil = L.H - L.slab - 0.02;
+  for (const sr of plan.rooms) {
+    const f = L.floors.find((x) => x.level === sr.level);
+    const r = f?.rooms.find((x) => x.id === sr.roomId);
+    if (!f || !r) continue;
+    const a = r.rect, cx = a.x + a.w / 2, cy = a.y + a.h / 2;
+    const clampX = (x: number) => Math.min(a.x + a.w - 0.15, Math.max(a.x + 0.15, x));
+    const clampY = (y: number) => Math.min(a.y + a.h - 0.15, Math.max(a.y + 0.15, y));
+    /** açıklığın oda içindeki noktası: duvar boyunca kaydırma (along) ve içeri (inset) */
+    const at = (o: { orient: "h" | "v"; line: number; center: number }, along: number, inset: number) => {
+      if (o.orient === "h") { const ny = Math.sign(cy - o.line) || 1; return { x: clampX(o.center + along), y: o.line + ny * inset, nx: 0, ny }; }
+      const nx = Math.sign(cx - o.line) || 1; return { x: o.line + nx * inset, y: clampY(o.center + along), nx, ny: 0 };
+    };
+    const doors = edgeOpenings(f, r, ["door", "entrance"]);
+    const door = doors.find((o) => o.kind === "entrance") ?? doors[0];
+    // kapı yoksa sol alt köşe duvarı
+    const wallRef = door ?? { orient: "v" as const, line: a.x, center: a.y + 0.6, width: 0 };
+    const dw = (door?.width ?? 0) / 2;
+    const push = (d: SmartDevice, p: { x: number; y: number; nx: number; ny: number }, h: number) =>
+      out.push({ level: f.level, kind: d.kind, pkg: d.pkg, label: d.label, room: sr.room, x: p.x, y: p.y, h, nx: p.nx, ny: p.ny });
+    const windows = edgeOpenings(f, r, ["window", "balconyDoor"]).filter((o) => o.exterior);
+    const doorsOut = edgeOpenings(f, r, ["entrance", "balconyDoor"]).filter((o) => o.exterior);
+    let ceilingK = 0;
+    for (const d of sr.devices) {
+      for (let k = 0; k < d.count; k++) {
+        switch (d.kind) {
+          case "anahtar": push(d, at(wallRef, dw + 0.25 + k * 0.18, 0.1), 1.1); break;
+          case "perde": { const w = windows[k % Math.max(1, windows.length)]; if (w) push(d, at(w, 0, 0.12), Math.min(ceil - 0.05, w.head + 0.1)); break; }
+          case "priz": push(d, k % 2 ? { x: a.x + a.w - 0.12, y: cy + 0.4, nx: -1, ny: 0 } : { x: a.x + 0.12, y: cy - 0.4, nx: 1, ny: 0 }, 0.4); break;
+          case "termostat": push(d, at(wallRef, -(dw + 0.45), 0.1), 1.5); break;
+          case "panel": push(d, at(wallRef, -(dw + 0.9), 0.1), 1.45); break;
+          case "gateway": push(d, at(wallRef, -(dw + 0.9), 0.1), 2.0); break;
+          case "duman": case "hareket": {
+            // oda adı ve alanı merkezde yazılı: tavan cihazları biraz yukarıda / köşelerde
+            const up = Math.max(0, Math.min(a.h / 2 - 0.35, 0.95));
+            const spots = [[cx, cy + up], [a.x + a.w - 0.4, a.y + a.h - 0.4], [a.x + 0.4, a.y + a.h - 0.4]];
+            const [x, y] = spots[ceilingK++ % spots.length];
+            push(d, { x, y, nx: 0, ny: 0 }, ceil); break;
+          }
+          case "gaz": push(d, { x: a.x + 0.25, y: a.y + a.h - 0.25, nx: 0, ny: 0 }, ceil - 0.25); break;
+          case "su": push(d, { x: a.x + a.w - 0.25 - k * 0.3, y: a.y + 0.25, nx: 0, ny: 0 }, 0.05); break;
+          case "kapiSensor": { const o = doorsOut[k % Math.max(1, doorsOut.length)]; if (o) push(d, at(o, o.width / 2 - 0.1, 0.1), Math.min(ceil - 0.05, o.head)); break; }
+          case "kilit": push(d, door ? at(door, dw - 0.12, 0.08) : at(wallRef, 0, 0.08), 1.0); break;
+          case "interkom": push(d, at(wallRef, dw + 0.55, 0.1), 1.5); break;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** Kat planı üstüne akıllı ev cihaz simgeleri (SVG parçası). X, Y: dünya → px. */
+export function smartPlanSVG(markers: SmartMarker[], level: number, X: (x: number) => number, Y: (y: number) => number, pkgs?: Set<SmartPackage>): string {
+  const list = markers.filter((m) => m.level === level && (!pkgs || pkgs.has(m.pkg)));
+  // aynı noktaya düşenleri hafifçe ayır
+  const seen = new Map<string, number>();
+  const parts = list.map((m) => {
+    const key = `${Math.round(m.x * 4)}:${Math.round(m.y * 4)}`;
+    const n = seen.get(key) ?? 0; seen.set(key, n + 1);
+    const px = X(m.x) + n * 13, py = Y(m.y);
+    const c = SMART_COLORS[m.pkg], g = SMART_GLYPH[m.kind];
+    const ceiling = m.nx === 0 && m.ny === 0 && m.h > 1.5;
+    const shape = ceiling
+      ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="7.5" fill="#fff" stroke="${c}" stroke-width="2" stroke-dasharray="3 2"/>`
+      : `<rect x="${(px - 7.5).toFixed(1)}" y="${(py - 7.5).toFixed(1)}" width="15" height="15" rx="3.5" fill="${c}"/>`;
+    return `<g class="sh-mark"><title>${m.label} · ${m.room}</title>${shape}<text x="${px.toFixed(1)}" y="${(py + 3.4).toFixed(1)}" font-size="${g.length > 1 ? 7.5 : 9.5}" font-weight="700" text-anchor="middle" fill="${ceiling ? c : "#fff"}">${g}</text></g>`;
+  });
+  return `<g class="smart-home">${parts.join("")}</g>`;
+}
+
+/** Plan lejantı için: bu katta görünen cihaz türleri */
+export function smartLegend(markers: SmartMarker[], level?: number): { kind: SmartDeviceKind; label: string; glyph: string; color: string; count: number }[] {
+  const m = new Map<SmartDeviceKind, number>();
+  for (const x of markers) if (level == null || x.level === level) m.set(x.kind, (m.get(x.kind) ?? 0) + 1);
+  return (Object.keys(DEVICE) as SmartDeviceKind[]).filter((k) => m.has(k)).map((k) => ({ kind: k, label: DEVICE[k].label, glyph: SMART_GLYPH[k], color: SMART_COLORS[DEVICE[k].pkg], count: m.get(k)! }));
+}

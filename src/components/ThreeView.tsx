@@ -26,7 +26,7 @@ import { freeNear, walkObstacles, walkSpawn, walkBlocked, type WalkWorld } from 
 
 type Mode = "dis" | "duzen" | "gezi";
 
-export function ThreeView({ layout, program, refImages = [], onSettings, viewer = false, onChange, audit, credits = [] }: { layout: BuildingLayout; program: Program; /** Proje denetimi (verilmezse özet kartı kendisi hesaplar) */ audit?: AuditResult | null; refImages?: string[]; onSettings?: () => void; /** Müşteri görünümü: render ve dışa aktarma düğmeleri gizlenir */ viewer?: boolean; /** İç mekân düzenlemesini projeye yazar (yoksa düzenleme kapalı) */ onChange?: (p: Program) => void; /** Tanıtım videosu kapanışında yazılacaklar (ofis, mimar, iletişim) */ credits?: string[] }) {
+export function ThreeView({ layout, program, refImages = [], onSettings, viewer = false, onChange, audit, credits = [], initialLayers }: { /** Açılışta açık/kapalı katmanlar (ör. müşteri linkinde akıllı ev) */ initialLayers?: Partial<Record<LayerId, boolean>>; layout: BuildingLayout; program: Program; /** Proje denetimi (verilmezse özet kartı kendisi hesaplar) */ audit?: AuditResult | null; refImages?: string[]; onSettings?: () => void; /** Müşteri görünümü: render ve dışa aktarma düğmeleri gizlenir */ viewer?: boolean; /** İç mekân düzenlemesini projeye yazar (yoksa düzenleme kapalı) */ onChange?: (p: Program) => void; /** Tanıtım videosu kapanışında yazılacaklar (ofis, mimar, iletişim) */ credits?: string[] }) {
   const [rendering, setRendering] = useState(false);
   /** dis: dış görünüm (yörünge), duzen: iç mekân düzenleme (seçili kat, kesik), gezi: birinci şahıs gezinti */
   const [mode, setMode] = useState<Mode>("dis");
@@ -57,7 +57,7 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
   const [opts, setOpts] = useState<ModelOptions>({ showRoof: true, maxLevel: null, cutaway: false, realistic: true });
   /** Ayrık görünüm (katlar havada ayrılır) ve katman görünürlüğü */
   const [exploded, setExploded] = useState(false);
-  const [layers, setLayers] = useState<Record<LayerId, boolean>>(defaultLayers);
+  const [layers, setLayers] = useState<Record<LayerId, boolean>>(() => ({ ...defaultLayers(), ...(initialLayers ?? {}) }));
   const [summary, setSummary] = useState(true);
   /** Sanal gerçeklik: tarayıcı immersive-vr destekliyor mu (null = bilinmiyor), oturum açık mı */
   const [xrOk, setXrOk] = useState<boolean | null>(null);

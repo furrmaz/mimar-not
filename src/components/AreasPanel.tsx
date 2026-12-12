@@ -1,41 +1,16 @@
-import { useState } from "react";
 import type { Program } from "../shared/schema";
 import type { BuildingLayout } from "../geometry/layout";
 import { areaTable, roomChecks } from "../geometry/roomcheck";
 import { isMultiBlock, unitCounts } from "../geometry/blocks";
 import { zoningCheck } from "../geometry/zoning";
-import { DEFAULT_PRICES, takeoff } from "../geometry/takeoff";
+import { CostPanel } from "./CostPanel";
+import type { CostBlock } from "../geometry/costreport";
 import { structurePlan, structureSVG } from "../geometry/structure";
 
-const PRICES_KEY = "mimar-not.prices";
-function readPrices(): Record<string, number> {
-  try { return { ...DEFAULT_PRICES, ...(JSON.parse(localStorage.getItem(PRICES_KEY) ?? "{}") as Record<string, number>) }; } catch { return { ...DEFAULT_PRICES }; }
-}
-
-const COST_KEY = "mimar-not.unitCost";
-const tl = (v: number) => v.toLocaleString("tr-TR", { maximumFractionDigits: 0 }) + " ₺";
 const m2 = (v: number) => v.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-function readCost() {
-  try {
-    const v = Number(localStorage.getItem(COST_KEY));
-    return v > 0 ? v : 25000;
-  } catch {
-    return 25000;
-  }
-}
-
-export function AreasPanel({ program, layout }: { program: Program; layout: BuildingLayout }) {
-  const [unit, setUnit] = useState(readCost);
-  const [prices, setPrices] = useState(readPrices);
-  const tk = takeoff(layout, prices);
+export function AreasPanel({ program, layout, onPrintCost }: { program: Program; layout: BuildingLayout; onPrintCost?: () => void }) {
   const st = structurePlan(layout);
-  const setPrice = (id: string, v: number) => {
-    const next = { ...prices, [id]: v };
-    setPrices(next);
-    try { localStorage.setItem(PRICES_KEY, JSON.stringify(next)); } catch { /* yok say */ }
-  };
-  const resetPrices = () => { setPrices({ ...DEFAULT_PRICES }); try { localStorage.removeItem(PRICES_KEY); } catch { /* yok say */ } };
   const { rows, total } = areaTable(layout);
   const issues = roomChecks(layout);
   const hard = issues.filter((i) => !i.soft);
@@ -44,11 +19,7 @@ export function AreasPanel({ program, layout }: { program: Program; layout: Buil
   const units = multi ? unitCounts(program) : [];
   const site = multi ? (zoningCheck(program, layout).blocks ?? []).map((b) => ({ name: b.name, ...areaTable(b.L).total })) : [];
   const siteTotal = site.reduce((t, b) => ({ gross: t.gross + b.gross, outdoor: t.outdoor + b.outdoor, net: t.net + b.net }), { gross: 0, outdoor: 0, net: 0 });
-  const costArea = multi ? siteTotal.gross + siteTotal.outdoor * 0.5 : total.gross + total.outdoor * 0.5;
-  const setU = (v: number) => {
-    setUnit(v);
-    try { localStorage.setItem(COST_KEY, String(v)); } catch { /* yok say */ }
-  };
+  const costBlocks = costBlocksOf(program, layout);
   return (
     <div>
       {multi && (
@@ -88,42 +59,7 @@ export function AreasPanel({ program, layout }: { program: Program; layout: Buil
         <div className="muted small">Net alan duvar akslarından ölçülen mahal alanlarının toplamıdır (hol ve merdiven dahil). Brüt alan dış duvar dış yüzünden ölçülür. {multi ? "" : "Müşterinin istediği toplam: "}{multi ? "" : m2(program.floors.reduce((s, f) => s + f.rooms.reduce((t, r) => t + r.area, 0), 0)) + " m² net."}</div>
       </section>
 
-      <section className="card">
-        <h3>Yaklaşık yapı maliyeti</h3>
-        <div className="row" style={{ flexWrap: "wrap", gap: 18 }}>
-          <label className="field" style={{ width: 200 }}>
-            <span>Birim maliyet (₺ / brüt m²)</span>
-            <input type="number" step={500} value={unit} onChange={(e) => setU(Number(e.target.value) || 0)} />
-          </label>
-          <div className="stats">
-            <div><b>{m2(costArea)} m²</b><span>maliyete esas alan</span></div>
-            <div><b>{tl(costArea * unit)}</b><span>yaklaşık yapı maliyeti</span></div>
-          </div>
-        </div>
-        <div className="muted small">Balkon ve teraslar yarım alan sayılır. Arsa, proje, harç ve iç donanım dahil değildir. Birim maliyet örnek değerdir; Çevre, Şehircilik ve İklim Değişikliği Bakanlığı'nın yıllık yapı yaklaşık birim maliyetlerini ya da kendi m² fiyatınızı girin.</div>
-      </section>
-
-      <section className="card">
-        <h3>Metraj ve keşif özeti{multi ? ` · ${program.blocks![program.blockIndex ?? 0]?.name}` : ""}</h3>
-        <table className="takeoff">
-          <thead><tr><th>İş kalemi</th><th className="num">Miktar</th><th>Birim</th><th className="num">Birim fiyat (₺)</th><th className="num">Tutar</th></tr></thead>
-          <tbody>
-            {tk.groups.map((g) => [
-              <tr key={g.group} className="group"><td colSpan={4}><b>{g.group}</b></td><td className="num"><b>{tl(g.total)}</b></td></tr>,
-              ...tk.items.filter((i) => i.group === g.group).map((i) => (
-                <tr key={i.id}>
-                  <td>{i.name}{i.note && <span className="muted small"> · {i.note}</span>}</td>
-                  <td className="num">{i.qty.toLocaleString("tr-TR", { maximumFractionDigits: 1 })}</td><td>{i.unit}</td>
-                  <td className="num"><input type="number" step={50} value={i.price} onChange={(e) => setPrice(i.id, Number(e.target.value) || 0)} /></td>
-                  <td className="num">{tl(i.qty * i.price)}</td>
-                </tr>
-              )),
-            ])}
-            <tr style={{ fontWeight: 600 }}><td colSpan={4}>Toplam (KDV, proje, harç, arsa ve peyzaj hariç)</td><td className="num">{tl(tk.total)}</td></tr>
-          </tbody>
-        </table>
-        <div className="muted small">Miktarlar çizilen plandan hesaplanır (avan proje hassasiyeti, ± %10–15). Birim fiyatlar malzeme ve işçilik dahil örnek değerlerdir; kendi fiyatlarınızı yazın, bu cihazda saklanır. <button className="link" onClick={resetPrices}>Örnek fiyatlara dön</button></div>
-      </section>
+      <CostPanel blocks={costBlocks} title={multi ? `${program.blocks!.length} blok, site toplamı` : undefined} onPrint={onPrintCost} />
 
       <section className="card">
         <h3>Taşıyıcı sistem ön önerisi</h3>
@@ -169,4 +105,11 @@ export function IssueList({ items }: { items: { floor: string; room: string; mes
       {items.map((i, k) => <li key={k}><b>{i.room}</b> <span className="muted">({i.floor})</span>: {i.message}</li>)}
     </ul>
   );
+}
+
+/** Maliyet raporu blokları: çok bloklu sitede bütün bloklar, yoksa tek bina */
+export function costBlocksOf(program: Program, layout: BuildingLayout): CostBlock[] {
+  if (!isMultiBlock(program)) return [{ name: program.projectName, L: layout }];
+  const list = (zoningCheck(program, layout).blocks ?? []).map((b) => ({ name: b.name, L: b.L }));
+  return list.length ? list : [{ name: program.projectName, L: layout }];
 }

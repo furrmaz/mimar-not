@@ -171,12 +171,15 @@ export const fmtDate = (t: number) => new Date(t).toLocaleDateString("tr-TR", { 
 export const fmtTry = (n: number) => `${n.toLocaleString("tr-TR")} TL`;
 
 // ---------- müşteri paylaşım bağlantıları ----------
-export interface ShareRow { token: string; projectId: string; title: string; createdAt: number; updatedAt: number; views: number; comments: number; lastCommentAt: number | null }
+export interface ShareRow { token: string; projectId: string; title: string; createdAt: number; updatedAt: number; views: number; comments: number; lastCommentAt: number | null; opts?: string }
 /** Müşterinin plan üstünde işaretlediği yer (plan koordinatı, metre) */
 export interface SharePin { level: number; x: number; y: number; block?: number }
 export interface ShareComment { id: number; name: string; text: string; at: number; pin?: SharePin | null }
-export interface PublicShare { title: string; office: string; updatedAt: number; program: unknown; comments: ShareComment[] }
-export const createShare = (program: unknown, projectId: string, title: string) => req<{ token: string; updated: boolean }>("/api/share", { method: "POST", json: { program, projectId, title } });
+/** Müşteri linkinde gösterilen maliyet özeti (mimarın birim fiyatları gönderilmez) */
+export interface ShareCost { low: number; high: number; perM2: number; gross: number; quality: string; priceDate: string; groups: { group: string; total: number }[]; excluded: string[] }
+export interface ShareOpts { cost?: ShareCost; smart?: boolean }
+export interface PublicShare { title: string; office: string; updatedAt: number; program: unknown; comments: ShareComment[]; cost?: ShareCost | null; smart?: boolean; ref?: string }
+export const createShare = (program: unknown, projectId: string, title: string, opts?: ShareOpts) => req<{ token: string; updated: boolean }>("/api/share", { method: "POST", json: { program, projectId, title, opts } });
 export const listShares = () => req<{ shares: ShareRow[] }>("/api/share").then((r) => r.shares);
 export const shareComments = (token: string) => req<{ comments: ShareComment[] }>(`/api/share/${token}/comments`).then((r) => r.comments);
 export const deleteShare = (token: string) => req(`/api/share/${token}`, { method: "DELETE" });
@@ -184,3 +187,23 @@ export const getPublicShare = (token: string) => req<PublicShare>(`/api/public/s
 export const postShareComment = (token: string, name: string, text: string, pin?: SharePin | null) => req<{ comments: ShareComment[] }>(`/api/public/share/${token}/comments`, { method: "POST", json: { name, text, pin: pin ?? undefined } }).then((r) => r.comments);
 /** Müşteriye gönderilecek adres (web uygulaması salt okunur görünümde açılır). */
 export const shareUrl = (token: string) => `${cloudBase().replace(/\/$/, "")}/app/?p=${token}`;
+
+// ---------- ofis ekibi ve ortak projeler ----------
+export interface TeamMember { id: number; email: string; name: string; role: "sahip" | "uye"; joinedAt: number; lastSeen: number | null }
+export interface Team { id: number; name: string; role: "sahip" | "uye"; ownerId: number; seats: number; members: TeamMember[]; invites: { id: number; email: string; createdAt: number }[] }
+export interface TeamInvite { id: number; team: string; fromName: string; fromEmail: string; createdAt: number }
+export interface TeamProject { id: string; title: string; head: number; headLabel: string | null; createdAt: number; updatedAt: number; createdByName: string; updatedByName: string }
+export interface TeamVersion { n: number; authorId: number; author: string; label: string; summary: string; size: number; createdAt: number }
+
+export const getTeam = () => req<{ team: Team | null; pending: TeamInvite[] }>("/api/team");
+export const createTeam = (name: string) => req<{ team: Team }>("/api/team", { method: "POST", json: { name } });
+export const inviteToTeam = (email: string) => req<{ team: Team; registered: boolean }>("/api/team/invite", { method: "POST", json: { email } });
+export const cancelInvite = (id: number) => req(`/api/team/invites/${id}`, { method: "DELETE" });
+export const acceptInvite = (id: number) => req<{ team: Team }>(`/api/team/invites/${id}/accept`, { method: "POST", json: {} });
+export const removeMember = (userId: number) => req<{ team: Team | null; deleted?: boolean }>(`/api/team/members/${userId}`, { method: "DELETE" });
+export const listTeamProjects = () => req<{ projects: TeamProject[] }>("/api/team/projects").then((r) => r.projects);
+export const createTeamProject = (data: unknown, title: string, label: string, summary = "") => req<{ id: string; head: number }>("/api/team/projects", { method: "POST", json: { data, title, label, summary } });
+export const getTeamProject = (id: string) => req<{ id: string; title: string; head: number; updatedAt: number; versions: TeamVersion[] }>(`/api/team/projects/${id}`);
+export const getTeamVersion = (id: string, n: number) => req<{ n: number; author: string; label: string; createdAt: number; data: unknown }>(`/api/team/projects/${id}/versions/${n}`);
+export const saveTeamVersion = (id: string, a: { data: unknown; base: number; label: string; summary?: string; title?: string; force?: boolean }) => req<{ head: number }>(`/api/team/projects/${id}/versions`, { method: "POST", json: a });
+export const deleteTeamProject = (id: string) => req(`/api/team/projects/${id}`, { method: "DELETE" });
