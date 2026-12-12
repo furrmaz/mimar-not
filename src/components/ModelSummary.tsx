@@ -4,7 +4,7 @@ import type { Program } from "../shared/schema";
 import { areaTable } from "../geometry/roomcheck";
 import { structurePlan } from "../geometry/structure";
 import { mepPlan } from "../geometry/mep";
-import { takeoff } from "../geometry/takeoff";
+import { costReport, loadCostSettings } from "../geometry/costreport";
 import { projectAudit, type AuditResult } from "../geometry/audit";
 
 const n0 = (v: number) => Math.round(v).toLocaleString("tr-TR");
@@ -24,9 +24,7 @@ export function ModelSummary({ layout, program, audit, showCost, onClose }: { la
     }
     const st = structurePlan(layout);
     const mp = mepPlan(layout);
-    let prices: Record<string, number> | undefined;
-    try { prices = JSON.parse(localStorage.getItem("mimar-not.prices") ?? "null") ?? undefined; } catch { prices = undefined; }
-    const tk = takeoff(layout, prices);
+    const tk = costReport([{ name: "", L: layout }], loadCostSettings());
     return { total, ext, int, win, door, st, mp, tk };
   }, [layout]);
   const own = useMemo(() => (audit ? null : projectAudit(program, layout)), [audit, program, layout]);
@@ -57,7 +55,7 @@ export function ModelSummary({ layout, program, audit, showCost, onClose }: { la
       <table>
         <tbody>
           {rows.map(([k, v]) => <tr key={k}><td>{k}</td><td>{v}</td></tr>)}
-          {showCost && <tr className="sum"><td>Yaklaşık maliyet</td><td>{tl(d.tk.total * 0.9)} – {tl(d.tk.total * 1.15)}</td></tr>}
+          {showCost && <tr className="sum"><td>Yaklaşık maliyet</td><td>{tl(d.tk.low)} – {tl(d.tk.high)}</td></tr>}
         </tbody>
       </table>
       <p className="muted small">Avan proje değerleridir; taşıyıcı ve tesisat ön şemadır.</p>

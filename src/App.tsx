@@ -25,7 +25,7 @@ import { MeetingRecorder } from "./components/MeetingRecorder";
 import { RenovationCard } from "./components/RenovationCard";
 import { ComparePanel } from "./components/ComparePanel";
 import type { Reno } from "./store";
-import { AreasPanel, IssueList } from "./components/AreasPanel";
+import { AreasPanel, IssueList, costBlocksOf } from "./components/AreasPanel";
 import { AdjacencyCard, MassingPicker, StylePicker, VariantPicker } from "./components/Variants";
 import { PlanEditOverlay } from "./components/PlanEditor";
 import { buildIFC } from "./geometry/ifc";
@@ -43,7 +43,12 @@ import { STANDALONE, isNative, loadKeys } from "./platform";
 import { AccountChip, AccountDialog } from "./components/AccountDialog";
 import { ShareDialog } from "./components/ShareDialog";
 import { recordLesson } from "./lessons";
-import { takeoff } from "./geometry/takeoff";
+import { costReport, loadCostSettings } from "./geometry/costreport";
+import { smartMarkers } from "./geometry/smarthome";
+import { SmartLegend } from "./components/SmartLegend";
+import { TeamDialog } from "./components/TeamDialog";
+import { VersionsDialog } from "./components/VersionsDialog";
+import { CostReportPrint } from "./components/CostReportPrint";
 import { areaTable } from "./geometry/roomcheck";
 import { OfficeDialog } from "./components/OfficeDialog";
 import { cachedMe, cloudConfigured, onAccount, refreshMe, signedIn, type Me } from "./cloud";
@@ -86,8 +91,10 @@ export default function App() {
   const project = projects.find((p) => p.id === activeId) ?? projects[0];
   const [showSettings, setShowSettings] = useState(false);
   const [showShare, setShowShare] = useState(false);
-  const [printMode, setPrintMode] = useState<"set" | "sunum">("set");
+  const [printMode, setPrintMode] = useState<"set" | "sunum" | "maliyet">("set");
   const [showOffice, setShowOffice] = useState(false);
+  const [showTeam, setShowTeam] = useState(false);
+  const [showVersions, setShowVersions] = useState(false);
   const CLOUD = !DEMO && cloudConfigured();
   const [me, setMe] = useState<Me | null>(() => (signedIn() ? cachedMe() : null));
   const [account, setAccount] = useState<{ reason?: string } | null>(null);
@@ -154,6 +161,8 @@ export default function App() {
   /** Planda gösterilen denetim maddesi; tesisat şeması ve denetim işaretleri katmanları */
   const [focus, setFocus] = useState<AuditItem | null>(null);
   const [showMep, setShowMep] = useState(false);
+  const [showSmart, setShowSmart] = useState(false);
+  const smartMk = useMemo(() => (layout && showSmart ? smartMarkers(layout) : []), [layout, showSmart]);
   const [showMarks, setShowMarks] = useState(false);
   /** Plan üstü not bırakma modu ve seçili not */
   const [noting, setNoting] = useState(false);
@@ -324,6 +333,24 @@ export default function App() {
       download(`${slug(name)}.planhane`, content, "application/json");
     }
   };
+  /** Ekipteki ortak projeyi aç: bu cihazda kopyası varsa güncellenir, yoksa yeni proje olarak eklenir */
+  const openTeamProject = (t: { id: string; head: number; title: string; data: unknown }) => {
+    try {
+      const p = fromProjectFile(JSON.stringify(t.data));
+      const local = projects.find((x) => x.team?.id === t.id);
+      if (local) {
+        const hist = local.program ? [...(local.history ?? []), { program: local.program, label: `Ekipten s${t.head} açılmadan önce`, at: Date.now() }].slice(-10) : local.history;
+        setProjects((list) => list.map((x) => (x.id === local.id ? { ...x, title: t.title, notes: p.notes, program: p.program, brief: p.brief, refImages: p.refImages, planNotes: p.planNotes, history: hist, team: { id: t.id, head: t.head }, updatedAt: Date.now() } : x)));
+        setActiveId(local.id);
+      } else {
+        const np = { ...p, title: t.title, team: { id: t.id, head: t.head } };
+        setProjects((list) => [np, ...list]);
+        setActiveId(np.id);
+      }
+      setTab(p.program ? "plan" : "program");
+      setToast(`Ortak proje açıldı: ${t.title} (s${t.head})`);
+    } catch (e) { setError((e as Error).message); }
+  };
   const importProject = (text: string, filePath?: string) => {
     try {
       const p = { ...fromProjectFile(text), filePath };
@@ -385,13 +412,13 @@ export default function App() {
       await saveOutput(name, "dxf", dxf);
     }
   };
-  const savePDF = async (mode: "set" | "sunum" = "set") => {
+  const savePDF = async (mode: "set" | "sunum" | "maliyet" = "set") => {
     if (!view) return;
     setPrintMode(mode);
     // yazdırma içeriğinin (çizim seti / müşteri sunumu) ekrana işlenmesini bekle
     await new Promise((r) => setTimeout(r, 120));
     if (desktop) {
-      const r = await desktop.savePDF(view.projectName, `${view.projectName} - ${mode === "sunum" ? "musteri sunumu" : "cizim seti"}`);
+      const r = await desktop.savePDF(view.projectName, `${view.projectName} - ${mode === "sunum" ? "musteri sunumu" : mode === "maliyet" ? "maliyet raporu" : "cizim seti"}`);
       if (r.saved) setToast(`PDF kaydedildi: ${r.path}`);
     } else window.print();
   };
@@ -416,6 +443,7 @@ export default function App() {
           <span className="sep" />
           <button className="btn ghost small" onClick={openProjectFile} title="Ctrl+O">Aç…</button>
           <button className="btn ghost small" onClick={() => saveProjectFile()} title="Ctrl+S">Kaydet</button>
+          <button className="btn ghost small" onClick={() => setShowVersions(true)} title="Ekipteki ortak sürümler ve geri alma geçmişi; iki sürümü karşılaştır">Sürümler{project.team ? ` · s${project.team.head}` : ""}</button>
           <input ref={fileInput} type="file" accept=".planhane,.mimarnot,.json" hidden onChange={async (e) => {
             const f = e.target.files?.[0];
             if (f) importProject(await f.text());
@@ -432,6 +460,7 @@ export default function App() {
         <span className="spacer" />
         <UpdateButton onMessage={setToast} />
         {CLOUD && <button className="btn ghost small" onClick={() => setShowOffice(true)} title="Müşteriler, tahsilatlar, giderler ve dosyalar">Ofis</button>}
+        {CLOUD && <button className="btn ghost small" onClick={() => setShowTeam(true)} title="Ofisinizdeki mimarlarla ortak projeler ve sürümler">Ekip</button>}
         {CLOUD && <AccountChip me={me} onClick={() => setAccount({})} />}
         {desktop && <button className="btn ghost small" onClick={() => desktop!.openFolder(program?.projectName || project.title)}>Çıktı klasörü</button>}
         <button className="btn ghost small" onClick={() => setShowSettings(true)}>Ayarlar</button>
@@ -440,6 +469,8 @@ export default function App() {
         <OfficeDialog onClose={() => setShowOffice(false)} onAccount={() => { setShowOffice(false); setAccount({}); }}
           projects={projects.map((p) => ({ id: p.id, title: p.title }))} onOpenProject={setActiveId} />
       )}
+      {showTeam && <TeamDialog onClose={() => setShowTeam(false)} onAccount={() => { setShowTeam(false); setAccount({}); }} onOpen={openTeamProject} />}
+      {showVersions && <VersionsDialog project={project} onApply={update} onClose={() => setShowVersions(false)} />}
       {account && <AccountDialog reason={account.reason} onClose={() => setAccount(null)} />}
       {showShare && program && <ShareDialog program={program} projectId={project.id} onClose={() => setShowShare(false)} />}
       {showSettings && <SettingsDialog onOffice={setOffice} onClose={() => { setShowSettings(false); refreshHealth(); }} />}
@@ -578,6 +609,7 @@ export default function App() {
                       ))}
                       <span className="spacer" />
                       <button className={showMep ? "active" : ""} onClick={() => setShowMep(!showMep)} title="Islak hacim şaftları, pis su / temiz su hatları, elektrik panosu ve kombi (avan şema)">Tesisat şeması</button>
+                      <button className={showSmart ? "active" : ""} onClick={() => setShowSmart(!showSmart)} title="Youvam akıllı ev ön planındaki cihazları (anahtar, perde motoru, sensörler, kilit, interkom, panel) plan üstünde göster">Akıllı ev</button>
                       <button className={showMarks ? "active" : ""} onClick={() => { setShowMarks(!showMarks); setFocus(null); }} title="Denetimde bulunan sorunları bu katta daireyle göster">Denetim işaretleri</button>
                       <button className={noting ? "active" : ""} onClick={() => { setNoting(!noting); setEditPlan(false); }} title="Plana nokta ya da çerçeve not bırak; sonra Planhane hepsini sırayla düzeltsin">
                         {noting ? "Not bırakmayı bitir" : "📌 Not bırak"}{planNotes.filter((n) => !n.done).length ? ` (${planNotes.filter((n) => !n.done).length})` : ""}
@@ -598,12 +630,14 @@ export default function App() {
                         <span>Avan şemadır; kesin güzergâh tesisat projesinde belirlenir. DXF'te P-SAFT, P-PIS-SU, P-TEMIZ-SU, E-PANO katmanlarında (kapalı gelir).</span>
                       </div>
                     )}
+                    {showSmart && <SmartLegend markers={smartMk} level={(layout.floors[floorIdx] ?? layout.floors[0]).level} />}
                     {noting && <div className="muted small" style={{ marginBottom: 8 }}>Bir noktaya tıklayın ya da bir bölgeyi sürükleyip çerçeveleyin, ne değişmesini istediğinizi yazın (Enter). Notlar aşağıda listelenir; <b>Notları uygula</b> ile Planhane hepsini sırayla düzeltir.</div>}
                     {editPlan && <div className="muted small" style={{ marginBottom: 8 }}>Turuncu kesikli çizgileri sürükleyin: dikey olanlar yan yana odaların sınırı, yatay olan hol bandının yeri (tüm katlarda birlikte kayar). 5 cm adımla oturur.</div>}
                     <SvgSheet
                       svg={planSVG(layout, layout.floors[floorIdx] ?? layout.floors[0], view, {
                         flag: flagged,
                         mep: showMep,
+                        smart: showSmart ? smartMk : undefined,
                         marks: (() => {
                           const lv = (layout.floors[floorIdx] ?? layout.floors[0]).level;
                           const color = (i: AuditItem) => (i.severity === "hata" ? "#c0392b" : i.severity === "uyari" ? "#d97706" : "#2d5a8a");
@@ -658,7 +692,7 @@ export default function App() {
                 {tab === "compare" && project.existing && program && <ComparePanel existing={project.existing} proposal={program} reno={project.reno ?? { mode: "tadilat" }} onReno={(r) => update({ reno: r })} />}
                 {tab === "sheets" && <SheetsPanel program={view} layout={layout} />}
                 {tab === "zoning" && <ZoningPanel program={view} layout={layout} onChange={setView} />}
-                {tab === "areas" && <AreasPanel program={view} layout={layout} />}
+                {tab === "areas" && <AreasPanel program={view} layout={layout} onPrintCost={isNative() ? undefined : () => void savePDF("maliyet")} />}
                 {tab === "audit" && audit && (
                   <AuditPanel
                     audit={audit}
@@ -671,7 +705,7 @@ export default function App() {
                   />
                 )}
               </div>
-              {printMode === "sunum" ? <Presentation program={view} root={program!} layout={layout} office={office} /> : <PrintSet program={view} root={program!} layout={layout} office={office} />}
+              {printMode === "maliyet" ? <CostReportPrint view={view} root={program!} layout={layout} office={office} /> : printMode === "sunum" ? <Presentation program={view} root={program!} layout={layout} office={office} /> : <PrintSet program={view} root={program!} layout={layout} office={office} />}
             </>
           )}
         </main>
@@ -737,8 +771,7 @@ function PrintSet({ program, root, layout, office }: { program: Program; root: P
 /** Müşteri sunumu: yalnızca yazdırırken görünür (kapak, özet, mekân listesi, planlar, cepheler, yaklaşık maliyet). */
 function Presentation({ program, root, layout, office }: { program: Program; root: Program; layout: ReturnType<typeof buildLayout>; office: OfficeInfo }) {
   const { rows, total } = areaTable(layout);
-  const prices = useMemo(() => { try { return JSON.parse(localStorage.getItem("mimar-not.prices") ?? "null") as Record<string, number> | null; } catch { return null; } }, []);
-  const tk = takeoff(layout, prices ?? undefined);
+  const cr = useMemo(() => costReport(costBlocksOf(program, layout), loadCostSettings()), [program, layout]);
   const multi = isMultiBlock(root);
   const tl = (v: number) => (Math.round(v / 10000) * 10000).toLocaleString("tr-TR") + " ₺";
   const facades = Object.keys(FACADE_NAMES) as Facade[];
@@ -785,11 +818,12 @@ function Presentation({ program, root, layout, office }: { program: Program; roo
       <div className="print-sheet" dangerouslySetInnerHTML={{ __html: sectionSVG(layout, program) }} />
       <div className="print-sheet" dangerouslySetInnerHTML={{ __html: sitePlanSVG(layout, program) }} />
       <div className="sunum-page">
-        <h2>Yaklaşık yapım maliyeti{multi ? ` · ${root.blocks![root.blockIndex ?? 0]?.name}` : ""}</h2>
+        <h2>Yaklaşık yapım maliyeti{multi ? ` · ${root.blocks!.length} blok` : ""}</h2>
         <table className="sunum-table">
           <tbody>
-            {tk.groups.map((g) => <tr key={g.group}><td>{g.group}</td><td>{tl(g.total)}</td></tr>)}
-            <tr className="sum"><td>Toplam (yaklaşık)</td><td>{tl(tk.total * 0.9)} – {tl(tk.total * 1.15)}</td></tr>
+            {cr.groups.map((g) => <tr key={g.group}><td>{g.group}</td><td>{tl(g.total)}</td></tr>)}
+            {cr.contingency > 0 && <tr><td>Öngörülmeyen ve genel giderler</td><td>{tl(cr.contingency)}</td></tr>}
+            <tr className="sum"><td>Toplam (yaklaşık)</td><td>{tl(cr.low)} – {tl(cr.high)}</td></tr>
           </tbody>
         </table>
         <p className="small">Ön tasarım aşamasındaki metrajdan hesaplanmış yaklaşık değerdir; KDV, arsa, proje ve harç bedelleri, peyzaj ve mobilya dahil değildir. Kesin maliyet uygulama projesi ve güncel tekliflerle belirlenir.</p>

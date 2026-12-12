@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import type { DB, UserRow } from "./db";
-import { claudeCost, entitlement, loadPlans, loadTrial, parsePlans, setConfigSource, type Plan } from "./plans";
+import { claudeCost, entitlement, loadPlans, loadTrial, parsePlans, planSeats, setConfigSource, type Plan } from "./plans";
 import { generateWithClaude, GenerateError, DEFAULT_MODEL, type GenerateRequest } from "../src/shared/generate";
 import { renderWithHiggsfield, testHiggsfield, normalizeHiggsfieldKeys, HiggsfieldAccountError, RENDER_MODELS, type RenderRequest } from "../src/shared/render";
 import { writeRenderPrompt } from "../src/shared/renderprompt";
@@ -16,6 +16,7 @@ import { ADMIN_COOKIE, ADMIN_SESSION_MS, adminSessions, checkAdminPassword, hash
 import { openSettings } from "./settings";
 import { mountOffice } from "./office";
 import { mountShare } from "./share";
+import { mountTeam } from "./team";
 import { openPlaces, SECTORS, ILLER, PlacesError } from "./places";
 import { transcribeAudio, SttError, STT_MAX_BYTES } from "../src/shared/stt";
 import { mountBilling, type Billing } from "./billing";
@@ -255,6 +256,9 @@ export function createCloudApp(o: CloudOptions) {
 
   // ---------- müşteri paylaşım bağlantıları ----------
   mountShare(app, { db, auth });
+
+  // ---------- ofis ekibi ve ortak projeler (sürümler) ----------
+  mountTeam(app, { db, auth, seats: (u) => { const e = entitlement(db, u, plans()); return planSeats(e.status, e.plan); } });
 
   // ---------- işler (üretim ve render) ----------
   const quotaError = (u: UserRow, kind: "generate" | "render") => {

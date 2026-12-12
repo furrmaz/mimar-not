@@ -1,5 +1,6 @@
 // Plan, kesit, cephe ve vaziyet planı için SVG üreticileri (saf fonksiyonlar → SVG metni).
 import { mepPlan } from "./mep";
+import { smartPlanSVG, type SmartMarker, type SmartPackage } from "./smarthome";
 import type { BuildingLayout, FloorLayout, Opening, Rect } from "./layout";
 import { ZONE_COLORS, near, siteLevels } from "./layout";
 import type { Program } from "../shared/schema";
@@ -117,7 +118,7 @@ export function planSheetSize(L: BuildingLayout, floor: FloorLayout) {
 
 export interface PlanMark { x: number; y: number; r: number; color?: string; active?: boolean }
 
-export function planSVG(L: BuildingLayout, floor: FloorLayout, program: Program, opts: { flag?: Set<string>; thumb?: boolean; mep?: boolean; marks?: PlanMark[] } = {}): string {
+export function planSVG(L: BuildingLayout, floor: FloorLayout, program: Program, opts: { flag?: Set<string>; thumb?: boolean; mep?: boolean; marks?: PlanMark[]; smart?: SmartMarker[]; smartPkgs?: Set<SmartPackage>; diff?: Map<string, string> } = {}): string {
   const { Wm, Dm, titleH, X, Y, outDepth, outFront } = planFrame(L, floor);
   const Y0 = Y(-outFront); // ön çıkmaların altı
   const parts: string[] = [];
@@ -186,6 +187,14 @@ export function planSVG(L: BuildingLayout, floor: FloorLayout, program: Program,
   // Tesisat şeması (avan): şaft, pis su / temiz su hatları, pano, kombi
   if (opts.mep) parts.push(mepPlanSVG(L, floor, X, Y));
 
+  // Sürüm karşılaştırması: eklenen / değişen / kaldırılan mahaller renkli taranır
+  if (opts.diff) for (const r of floor.rooms) {
+    const c = opts.diff.get(r.id);
+    if (!c) continue;
+    const i = 0.06;
+    parts.push(`<rect x="${X(r.rect.x + i)}" y="${Y(r.rect.y + r.rect.h - i)}" width="${(r.rect.w - 2 * i) * S}" height="${(r.rect.h - 2 * i) * S}" fill="${c}" fill-opacity="0.22" stroke="${c}" stroke-width="2.4"/>`);
+  }
+
   // Denetim işaretleri
   for (const m of opts.marks ?? []) {
     const c = m.color ?? "#c0392b";
@@ -220,6 +229,9 @@ export function planSVG(L: BuildingLayout, floor: FloorLayout, program: Program,
     parts.push(text(cx, cy + (small ? 9 : 10), `${area.toFixed(1)} m²`, small ? 8 : 11, { fill: THIN, halo }));
     if (!small) parts.push(text(cx, cy + 24, `${f2(r.rect.w)} × ${f2(r.rect.h)}`, 9, { fill: "#8c8c90", halo }));
   }
+
+  // Akıllı ev cihazları (Youvam ön planı)
+  if (opts.smart) parts.push(smartPlanSVG(opts.smart, floor.level, X, Y, opts.smartPkgs));
 
   // Daireler: sınır ve etiket (kat holünde)
   for (const u of floor.units ?? []) {

@@ -46,6 +46,12 @@ const ok = (c: boolean, m: string) => { console.log(c ? "✓" : "✗", "paylaş�
   ok((await call(`/api/share/${t}`, { tok: b, method: "DELETE" })).s === 404, "başka hesap bağlantıyı kapatamaz");
   ok((await call(`/api/share/${t}`, { tok: a, method: "DELETE" })).s === 200, "mimar bağlantıyı kapatır");
   ok((await call(`/api/public/share/${t}`)).s === 404, "kapatılan bağlantı açılmaz");
+  const o = await call("/api/share", { body: { program, projectId: "p3", opts: { smart: true, cost: { low: 9e6, high: 1.15e7, perM2: 41000, gross: 227, quality: "Standart", priceDate: "Aralık 2026", groups: [{ group: "Kaba yapı", total: 4e6, extra: "x" }], excluded: ["KDV"], prices: { kazi: 1 } }, evil: 1 } }, tok: a });
+  const op = await call(`/api/public/share/${o.j.token}`);
+  ok(op.j.smart === true && /^MN-\d{4}$/.test(op.j.ref) && op.j.cost.high === 11500000 && op.j.cost.groups[0].extra === undefined && op.j.cost.prices === undefined, "maliyet özeti ve akıllı ev seçeneği (referans koduyla) süzülerek saklanır");
+  const no = await call("/api/share", { body: { program, projectId: "p4" }, tok: a });
+  const np = await call(`/api/public/share/${no.j.token}`);
+  ok(np.j.smart === false && np.j.cost === null && np.j.ref === undefined, "seçeneksiz bağlantıda maliyet ve referans yok");
   let limited = false;
   const c2 = await call("/api/share", { body: { program, projectId: "p2" }, tok: a });
   for (let i = 0; i < 12; i++) if ((await call(`/api/public/share/${c2.j.token}/comments`, { body: { text: `yorum ${i}` } })).s === 429) limited = true;
