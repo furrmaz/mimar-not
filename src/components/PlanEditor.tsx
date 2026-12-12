@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { Program } from "../shared/schema";
 import type { BuildingLayout, FloorLayout } from "../geometry/layout";
-import { planFrame } from "../geometry/svg";
+import { planFrame, planSheetSize } from "../geometry/svg";
 
 type Drag =
   | { kind: "col"; key: string; index: number; xs: number[]; y0: number; y1: number; value: number; min: number; max: number }
@@ -12,6 +12,7 @@ const snap = (v: number) => Math.round(v * 20) / 20;
 /** Plan üzerinde sürüklenebilir tutamaklar: oda sütun sınırları ve hol bandı. */
 export function PlanEditOverlay({ L, floor, program, onChange }: { L: BuildingLayout; floor: FloorLayout; program: Program; onChange: (p: Program) => void }) {
   const fr = planFrame(L, floor);
+  const sheet = planSheetSize(L, floor);
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
 
@@ -68,7 +69,7 @@ export function PlanEditOverlay({ L, floor, program, onChange }: { L: BuildingLa
     <svg
       ref={svgRef}
       className="plan-overlay"
-      viewBox={`0 0 ${fr.width.toFixed(0)} ${fr.height.toFixed(0)}`}
+      viewBox={`0 0 ${sheet.width.toFixed(0)} ${sheet.height.toFixed(0)}`}
       onPointerMove={move}
       onPointerUp={end}
       onPointerCancel={() => setDrag(null)}

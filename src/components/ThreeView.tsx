@@ -8,7 +8,9 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import type { BuildingLayout } from "../geometry/layout";
-import { LAYERS, buildModel, defaultLayers, type LayerId, type ModelOptions } from "../geometry/model3d";
+import { LAYERS, buildModel, defaultLayers, setGlassGlow, type LayerId, type ModelOptions } from "../geometry/model3d";
+import { AMBIENCE_NAMES, shotAt, shotsDuration, tourStops, videoShots, type Ambience, type CamPose, type Shot, type TourStop } from "../geometry/tour";
+import { planFrame, planSVG } from "../geometry/svg";
 import { ModelSummary } from "./ModelSummary";
 import type { AuditResult } from "../geometry/audit";
 import type { Program } from "../shared/schema";
@@ -24,7 +26,7 @@ import { freeNear, walkObstacles, walkSpawn, walkBlocked, type WalkWorld } from 
 
 type Mode = "dis" | "duzen" | "gezi";
 
-export function ThreeView({ layout, program, refImages = [], onSettings, viewer = false, onChange, audit }: { layout: BuildingLayout; program: Program; /** Proje denetimi (verilmezse özet kartı kendisi hesaplar) */ audit?: AuditResult | null; refImages?: string[]; onSettings?: () => void; /** Müşteri görünümü: render ve dışa aktarma düğmeleri gizlenir */ viewer?: boolean; /** İç mekân düzenlemesini projeye yazar (yoksa düzenleme kapalı) */ onChange?: (p: Program) => void }) {
+export function ThreeView({ layout, program, refImages = [], onSettings, viewer = false, onChange, audit, credits = [] }: { layout: BuildingLayout; program: Program; /** Proje denetimi (verilmezse özet kartı kendisi hesaplar) */ audit?: AuditResult | null; refImages?: string[]; onSettings?: () => void; /** Müşteri görünümü: render ve dışa aktarma düğmeleri gizlenir */ viewer?: boolean; /** İç mekân düzenlemesini projeye yazar (yoksa düzenleme kapalı) */ onChange?: (p: Program) => void; /** Tanıtım videosu kapanışında yazılacaklar (ofis, mimar, iletişim) */ credits?: string[] }) {
   const [rendering, setRendering] = useState(false);
   /** dis: dış görünüm (yörünge), duzen: iç mekân düzenleme (seçili kat, kesik), gezi: birinci şahıs gezinti */
   const [mode, setMode] = useState<Mode>("dis");
@@ -41,12 +43,16 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
   /** Gezinti durumu (her karede okunur) */
   const walk = useRef({ x: 0, z: 0, yaw: 0, pitch: 0, keys: new Set<string>(), joy: { x: 0, y: 0 }, last: 0, world: null as WalkWorld | null, floorZ: 0 });
   /** Olay dinleyicilerinin okuduğu güncel durum */
-  const live = useRef({ mode, level, items, sel, lastClick: null as { x: number; y: number } | null, commit: (_: Furniture[]) => {}, select: (_: string | null) => {}, step: (_: number) => {} });
+  const live = useRef({ mode, level, items, sel, lastClick: null as { x: number; y: number } | null, commit: (_: Furniture[]) => {}, select: (_: string | null) => {}, step: (_: number) => {},
+    /** Sunum turu / video: her karede kamerayı süren betik ve çizimden sonra çalışan kayıt adımı */
+    script: null as ((t: number) => void) | null, after: null as (() => void) | null });
+  /** Gezintiye geçerken uygulanacak konum (oda durağı) */
+  const pendingWalk = useRef<{ x: number; z: number; yaw: number; pitch: number } | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; model: THREE.Group | null;
     composer: EffectComposer; gtao: GTAOPass; sky: Sky; sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; envReal: THREE.Texture; real: boolean;
-    fill: THREE.AmbientLight; marker: THREE.BoxHelper | null; rig: THREE.Group;
+    fill: THREE.AmbientLight; marker: THREE.BoxHelper | null; rig: THREE.Group; resize: () => void;
   } | null>(null);
   const [opts, setOpts] = useState<ModelOptions>({ showRoof: true, maxLevel: null, cutaway: false, realistic: true });
   /** Ayrık görünüm (katlar havada ayrılır) ve katman görünürlüğü */
@@ -59,6 +65,15 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
   const explodeGap = Math.max(2.4, layout.H * 0.9);
   /** Güneş çalışması: ay ve saate göre gölge (kapalıyken sabit sunum ışığı) */
   const [sun, setSun] = useState<{ on: boolean; facing: Facing; month: number; hour: number }>(() => ({ on: false, facing: facingFromText(program.site?.orientation), month: 6, hour: 13 }));
+  /** Işık: gündüz / gün batımı / gece (gerçekçi görünümde) */
+  const [ambience, setAmbienceState] = useState<Ambience>("gunduz");
+  /** Sunum turu ya da video kaydı sürüyor: model mobilyalı kurulur, kamera betikle sürülür */
+  const [tour, setTour] = useState<null | { kind: "play" | "record"; caption?: { title?: string; sub?: string; key: string }; progress: number }>(null);
+  const tourRef = useRef<{ cancel: boolean } | null>(null);
+  const [recAsk, setRecAsk] = useState(false);
+  const recPreview = useRef<HTMLDivElement>(null);
+  /** Gezintide konum (mini plan ve oda kartı için) */
+  const [pos, setPos] = useState<{ x: number; z: number; yaw: number } | null>(null);
 
   // Sahne kurulumu (bir kez)
   useEffect(() => {
@@ -125,7 +140,7 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     // iç mekân dolgu ışığı (gezinti ve düzenlemede açılır)
     const fill = new THREE.AmbientLight(0xfff4e6, 0);
     scene.add(fill);
-    ctx.current = { renderer, scene, camera, controls, model: null, composer, gtao, sky, sun, hemi, envReal, real: false, fill, marker: null, rig };
+    ctx.current = { renderer, scene, camera, controls, model: null, composer, gtao, sky, sun, hemi, envReal, real: false, fill, marker: null, rig, resize: () => {} };
     (window as unknown as { __mn3d?: unknown }).__mn3d = ctx.current; // test ve hata ayıklama için
     (window as unknown as { __mnwalk?: unknown }).__mnwalk = walk.current;
 
@@ -231,11 +246,13 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     const resize = () => {
       const w = el.clientWidth, h = el.clientHeight;
       renderer.setSize(w, h);
+      composer.setPixelRatio(renderer.getPixelRatio());
       composer.setSize(w, h);
       camera.aspect = w / Math.max(h, 1);
       camera.updateProjectionMatrix();
     };
-    const ro = new ResizeObserver(resize);
+    ctx.current.resize = () => { renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); resize(); };
+    const ro = new ResizeObserver(() => { if (!live.current.script || !tourRef.current) resize(); });
     ro.observe(el);
     resize();
     const xrState = { turned: false, btn: false, head: new THREE.Vector3() };
@@ -275,6 +292,14 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     };
     const loop = (t: number) => {
       const w = walk.current;
+      const L0 = live.current;
+      if (L0.script && !renderer.xr.isPresenting) {
+        L0.script(t);
+        if (ctx.current?.real) composer.render();
+        else renderer.render(scene, camera);
+        L0.after?.();
+        return;
+      }
       if (renderer.xr.isPresenting) {
         const dt = Math.min(0.1, w.last ? (t - w.last) / 1000 : 0);
         w.last = t;
@@ -384,7 +409,11 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     w.world = walkObstacles(layout, floor, items);
     w.floorZ = floor.z;
     // ilk girişte ya da duvarın içinde kalınca başlangıç noktası
-    if (!prev || walkBlocked(w.world, w.x, w.z)) {
+    const pw = pendingWalk.current;
+    if (pw) {
+      pendingWalk.current = null;
+      w.x = pw.x; w.z = pw.z; w.yaw = pw.yaw; w.pitch = pw.pitch;
+    } else if (!prev || walkBlocked(w.world, w.x, w.z)) {
       const s = walkSpawn(w.world, floor);
       w.x = s.x; w.z = s.y; w.yaw = s.yaw; w.pitch = -0.05;
     }
@@ -426,9 +455,119 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     c.controls.target.set(x0 + W / 2, H * 0.35, y0 + D / 2);
   }
 
+  // ---------------------------------------------------------------- SUNUM TURU VE TANITIM VİDEOSU
+  const stops = useMemo(() => tourStops(layout, 1.6), [layout]);
+  const progressBar = useRef<HTMLDivElement>(null);
+
+  /** Bir durağa git: dış duraklarda kamera süzülür, oda duraklarında gezintiye geçilir. */
+  const goStop = (st: TourStop) => {
+    const c = ctx.current;
+    if (!c || tour) return;
+    if (st.kind === "room") {
+      const [px, py, pz] = st.pose.pos, [tx, ty, tz] = st.pose.target;
+      const v = { x: px, z: pz, yaw: Math.atan2(-(tx - px), -(tz - pz)), pitch: Math.atan2(ty - py, Math.hypot(tx - px, tz - pz)) };
+      if (mode === "gezi" && level === st.level && walk.current.world) Object.assign(walk.current, v);
+      else { pendingWalk.current = v; setMode("gezi"); setLevel(st.level!); }
+      return;
+    }
+    const from: CamPose = { pos: c.camera.position.toArray() as [number, number, number], target: c.controls.target.toArray() as [number, number, number], fov: c.camera.fov };
+    if (mode !== "dis") { from.target = [layout.W / 2, layout.H, layout.D / 2]; setMode("dis"); }
+    let t0 = 0;
+    live.current.script = (t) => {
+      if (!t0) t0 = t;
+      const u = Math.min(1, (t - t0) / 1100), e = u * u * (3 - 2 * u);
+      const m = (a: number[], b: number[]) => a.map((v, i) => v + (b[i] - v) * e) as [number, number, number];
+      setPose(c, { pos: m(from.pos, st.pose.pos), target: m(from.target, st.pose.target), fov: from.fov + (st.pose.fov - from.fov) * e });
+      if (u >= 1) { live.current.script = null; c.controls.target.set(...st.pose.target); c.controls.update(); }
+    };
+  };
+
+  /** Sunum turunu oynat (record verilirse aynı turu MP4 / WebM olarak kaydet). */
+  const runTour = async (record: { w: number; h: number } | null) => {
+    const c = ctx.current;
+    if (!c || tour || c.renderer.xr.isPresenting) return;
+    const mime = record ? pickMime() : "";
+    if (record && !mime) { alert("Bu tarayıcı video kaydını desteklemiyor. Planhane masaüstü uygulamasında ya da Chrome / Edge'de deneyin."); return; }
+    tourRef.current = { cancel: false };
+    setMode("dis");
+    setTour({ kind: record ? "record" : "play", progress: 0 });
+    // mobilyalı model kurulsun
+    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const cv = c.renderer.domElement;
+    let W = cv.width, H = cv.height;
+    if (record) {
+      c.renderer.setPixelRatio(1);
+      c.renderer.setSize(record.w, record.h, false);
+      c.composer.setPixelRatio(1);
+      c.composer.setSize(record.w, record.h);
+      W = record.w; H = record.h;
+    }
+    c.camera.aspect = W / H;
+    c.camera.updateProjectionMatrix();
+    const shots = videoShots(layout, program, W / H, credits);
+    const total = shotsDuration(shots);
+    let g2: CanvasRenderingContext2D | null = null, rec: MediaRecorder | null = null;
+    const chunks: Blob[] = [];
+    if (record) {
+      const comp = document.createElement("canvas");
+      comp.width = W; comp.height = H;
+      g2 = comp.getContext("2d");
+      recPreview.current?.replaceChildren(comp);
+      rec = new MediaRecorder(comp.captureStream(30), { mimeType: mime, videoBitsPerSecond: 12_000_000 });
+      rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      rec.start(500);
+    }
+    let t0 = 0, cur = -1, amb: Ambience | null = null, inside: boolean | null = null;
+    let frame: { sh: Shot; local: number } | null = null;
+    const finished = await new Promise<boolean>((resolve) => {
+      live.current.script = (t) => {
+        if (!t0) t0 = t;
+        const el = (t - t0) / 1000;
+        const at = shotAt(shots, el);
+        if (!at || tourRef.current?.cancel) { live.current.script = null; live.current.after = null; resolve(!at); return; }
+        const sh = shots[at.i];
+        if (at.i !== cur) {
+          cur = at.i;
+          setTour((x) => x && { ...x, caption: { title: sh.title, sub: sh.sub, key: sh.id } });
+        }
+        if (progressBar.current) progressBar.current.style.width = `${Math.min(100, (el / total) * 100).toFixed(1)}%`;
+        if (sh.ambience !== amb || sh.inside !== inside) { amb = sh.ambience; inside = sh.inside; applyAmbience(c, amb, inside, layout); }
+        setPose(c, sh.pose(at.u));
+        frame = { sh, local: at.local };
+      };
+      live.current.after = g2 ? () => {
+        g2!.drawImage(c.renderer.domElement, 0, 0, W, H);
+        if (frame) drawCaption(g2!, W, H, frame.sh, frame.local, shots[0] === frame.sh || shots[shots.length - 1] === frame.sh, credits[0] || "Planhane");
+      } : null;
+    });
+    let blob: Blob | null = null;
+    if (rec) {
+      await new Promise<void>((r) => { rec!.onstop = () => r(); rec!.stop(); });
+      blob = new Blob(chunks, { type: mime.split(";")[0] });
+    }
+    tourRef.current = null;
+    setTour(null);
+    c.resize();
+    c.camera.fov = 40;
+    c.camera.updateProjectionMatrix();
+    placeOrbit();
+    if (blob && finished) await saveOutput(`${program.projectName}-tanitim-videosu`, mime.startsWith("video/mp4") ? "mp4" : "webm", blob);
+  };
+
+  // Gezintide konum: mini plan ve oda kartı
+  useEffect(() => {
+    if (mode !== "gezi") { setPos(null); return; }
+    const id = setInterval(() => { const w = walk.current; setPos((p) => (p && Math.abs(p.x - w.x) < 0.02 && Math.abs(p.z - w.z) < 0.02 && Math.abs(p.yaw - w.yaw) < 0.02 ? p : { x: w.x, z: w.z, yaw: w.yaw })); }, 150);
+    return () => clearInterval(id);
+  }, [mode]);
+  const here = pos ? floor.rooms.find((r) => !r.void && pos.x >= r.rect.x && pos.x <= r.rect.x + r.rect.w && pos.z >= r.rect.y && pos.z <= r.rect.y + r.rect.h) ?? null : null;
+  const mini = useMemo(() => (mode === "gezi" ? { svg: planSVG(layout, floor, program, { thumb: true }), fr: planFrame(layout, floor) } : null), [mode, layout, floor, program]);
+
   /** Görünüm moduna göre model seçenekleri */
   const eff: ModelOptions =
-    mode === "duzen" ? { ...opts, maxLevel: level, cutaway: true, showRoof: false, interiorStyle: styleId }
+    tour ? { ...opts, realistic: true, maxLevel: null, cutaway: false, showRoof: true, furniture: true, interiorStyle: styleId, lights: true }
+    : mode === "duzen" ? { ...opts, maxLevel: level, cutaway: true, showRoof: false, interiorStyle: styleId }
     : mode === "gezi" ? { ...opts, maxLevel: null, cutaway: false, showRoof: true, furniture: true, interiorStyle: styleId, lights: true }
     : { ...opts, interiorStyle: styleId, layers, explode: exploded ? explodeGap : 0 };
 
@@ -459,7 +598,7 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     c.scene.add(model);
     c.model = model;
     // görünüm modu
-    const real = !!opts.realistic;
+    const real = !!eff.realistic;
     c.real = real;
     c.renderer.toneMapping = real ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
     c.renderer.toneMappingExposure = real ? 0.68 : 1;
@@ -479,7 +618,9 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     // iç mekânda dolgu ışığı: gölgedeki odalar kararmasın
     c.fill.intensity = mode === "gezi" ? (real ? 1.6 : 0.7) : mode === "duzen" ? (real ? 0.6 : 0.3) : 0;
     if (mode === "gezi") c.hemi.intensity = real ? 0.5 : 1.3;
-  }, [layout, opts, program, sun, mode, level, exploded, layers]);
+    setGlassGlow(0);
+    if (real && !sun.on && !tour) applyAmbience(c, ambience, mode === "gezi", layout);
+  }, [layout, opts, program, sun, mode, level, exploded, layers, ambience, !!tour]);
 
   // Seçili mobilyanın çerçevesi
   useEffect(() => {
@@ -780,8 +921,17 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
             <span className="muted small">Güneş yüksekliği {Math.max(0, sunAngles(sun.month, sun.hour).altitude).toFixed(0)}°</span>
           </>
         )}
+        {opts.realistic && !sun.on && (
+          <div className="seg amb" role="tablist" title="Işık atmosferi">
+            {(Object.keys(AMBIENCE_NAMES) as Ambience[]).map((a) => (
+              <button key={a} role="tab" aria-selected={ambience === a} className={`seg-btn ${ambience === a ? "on" : ""}`} onClick={() => setAmbienceState(a)}>{a === "gunduz" ? "☀" : a === "gunbatimi" ? "🌅" : "🌙"} {AMBIENCE_NAMES[a]}</button>
+            ))}
+          </div>
+        )}
         </>}
         <span className="spacer" />
+        <button className="btn ghost" disabled={!!tour} onClick={() => void runTour(null)} title="Havadan, ön ve bahçe cephesi, odalar, gün batımı ve gece: otomatik kamera turu">▶ Sunum turu</button>
+        {!viewer && <button className="btn" disabled={!!tour} onClick={() => setRecAsk(true)} title="Sunum turunu MP4 video olarak kaydet: Instagram, WhatsApp, müşteri sunumu">🎬 Tanıtım videosu</button>}
         {mode === "dis" && !summary && <button className="btn ghost small" onClick={() => setSummary(true)}>Proje özeti</button>}
         <button className={`btn ${inXr ? "primary" : "ghost"}`} onClick={() => void enterVR()} title={xrOk ? "Sanal gerçeklik gözlüğüyle (Meta Quest) projenin içinde gez" : "Meta Quest gözlüğün tarayıcısında açıldığında çalışır"}>
           {inXr ? "VR'dan çık" : "🥽 VR'da gez"}
@@ -794,7 +944,62 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
       </div>
       <div className="three-stage">
         <div ref={host} className="three-host" />
-        {mode === "dis" && summary && <ModelSummary layout={layout} program={program} audit={audit} showCost={!viewer} onClose={() => setSummary(false)} />}
+        {mode === "dis" && summary && !tour && <ModelSummary layout={layout} program={program} audit={audit} showCost={!viewer} onClose={() => setSummary(false)} />}
+        {!tour && mode !== "duzen" && !inXr && (
+          <div className="stops" role="toolbar" aria-label="Duraklar">
+            {stops.map((st) => (
+              <button key={st.id} className={`stop ${st.kind} ${mode === "gezi" && here && st.roomId === here.id && st.level === level ? "on" : ""}`} onClick={() => goStop(st)} title={st.kind === "room" ? `${st.label} · ${st.area?.toFixed(1)} m² · içeri gir` : st.label}>
+                {st.kind === "room" ? "⌂ " : ""}{st.label}{st.area ? <small> {st.area.toFixed(0)} m²</small> : null}
+              </button>
+            ))}
+          </div>
+        )}
+        {mode === "gezi" && mini && pos && !tour && (
+          <div className="minimap" title="Mini plan: dokunduğunuz yere gidin">
+            <div className="minimap-plan" dangerouslySetInnerHTML={{ __html: mini.svg }} />
+            {(() => {
+              const fr = mini.fr;
+              const outDepth = fr.outDepth, outFront = fr.outFront;
+              const vb = [fr.X(0) - 10, fr.Y(layout.D + outDepth) - 10, layout.W * fr.S + 20, (layout.D + outDepth + outFront) * fr.S + 20];
+              const px = fr.X(pos.x), py = fr.Y(pos.z);
+              const fx = -Math.sin(pos.yaw), fz = -Math.cos(pos.yaw);
+              const a = 0.55, L1 = 2.2 * fr.S;
+              const dirAt = (da: number) => { const c = Math.cos(da), s2 = Math.sin(da); const x = fx * c - fz * s2, z = fx * s2 + fz * c; return `${(px + x * L1).toFixed(1)},${(py - z * L1).toFixed(1)}`; };
+              return (
+                <svg className="minimap-dot" viewBox={vb.join(" ")} onPointerDown={(e) => {
+                  const sv = e.currentTarget, pt = sv.createSVGPoint();
+                  pt.x = e.clientX; pt.y = e.clientY;
+                  const q = pt.matrixTransform(sv.getScreenCTM()!.inverse());
+                  const w = walk.current;
+                  const p = w.world && freeNear(w.world, fr.invX(q.x), fr.invY(q.y));
+                  if (p) { w.x = p.x; w.z = p.y; }
+                }}>
+                  <polygon points={`${px},${py} ${dirAt(-a)} ${dirAt(a)}`} fill="#e8590c55" />
+                  <circle cx={px} cy={py} r={0.35 * fr.S} fill="#e8590c" stroke="#fff" strokeWidth={6} />
+                </svg>
+              );
+            })()}
+          </div>
+        )}
+        {mode === "gezi" && here && !tour && (
+          <div className="room-card">
+            <b>{here.name}</b>
+            <span>{(here.rect.w * here.rect.h).toFixed(1)} m² · {here.rect.w.toFixed(2)} × {here.rect.h.toFixed(2)} m</span>
+            <span className="muted">{floor.name} · tavan {(layout.H - layout.slab).toFixed(2)} m</span>
+          </div>
+        )}
+        {tour?.kind === "play" && (
+          <>
+            {tour.caption?.title && (
+              <div className="tour-cap" key={tour.caption.key}>
+                <b>{tour.caption.title}</b>
+                {tour.caption.sub && <span>{tour.caption.sub}</span>}
+              </div>
+            )}
+            <div className="tour-bar"><div ref={progressBar} /></div>
+            <button className="btn small tour-stop" onClick={() => { if (tourRef.current) tourRef.current.cancel = true; }}>■ Turu durdur</button>
+          </>
+        )}
         {inXr && <div className="xr-note">Gözlükte: sol çubuk yürü · sağ çubuk dön · A / X alt kat · B / Y üst kat</div>}
         {mode === "duzen" && panel && <InteriorPanel floor={floor} items={items} onPick={(id) => id && setSel(id)} onClose={() => setPanel(false)} />}
       </div>
@@ -805,9 +1010,141 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
           : "Sürükle: döndür · Tekerlek/iki parmak: yakınlaş · Sağ tık/iki parmak sürükle: kaydır"}
       </div>
       {mode === "gezi" && <Joystick onMove={(x, y) => { walk.current.joy = { x, y }; }} />}
+      {recAsk && (
+        <div className="modal-bg" onClick={() => setRecAsk(false)}>
+          <div className="modal rec-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-labelledby="rec-title">
+            <h2 id="rec-title">Tanıtım videosu</h2>
+            <p className="muted small" style={{ margin: 0 }}>Planhane binanın çevresinde ve içinde otomatik bir kamera turu çeker: havadan giriş, ön ve bahçe cephesi, öne çıkan odalar (adı ve alanıyla), gün batımı ve gece. Kapanışta ofis bilginiz yazar. Yaklaşık {Math.round(shotsDuration(videoShots(layout, program, 16 / 9, credits)))} saniye; kayıt süresince bu sekmeyi açık tutun.</p>
+            <div className="rec-formats">
+              {([["Dikey 9:16", "Instagram Reels, TikTok, WhatsApp durum", 1080, 1920], ["Yatay 16:9", "YouTube, sunum, web sitesi", 1920, 1080], ["Kare 1:1", "Instagram gönderisi", 1080, 1080]] as [string, string, number, number][]).map(([name, hint, w, h]) => (
+                <button key={name} className="rec-format" onClick={() => { setRecAsk(false); void runTour({ w, h }); }}>
+                  <i style={{ aspectRatio: `${w} / ${h}` }} />
+                  <b>{name}</b><span className="muted small">{hint}</span><span className="muted small">{w}×{h}</span>
+                </button>
+              ))}
+            </div>
+            {!credits.length && <p className="muted small" style={{ margin: 0 }}>İpucu: Ayarlar'da ofis adınızı ve iletişim bilginizi girerseniz videonun köşesinde ve kapanışında görünür.</p>}
+            <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn ghost" onClick={() => setRecAsk(false)}>Vazgeç</button></div>
+          </div>
+        </div>
+      )}
+      {tour?.kind === "record" && (
+        <div className="modal-bg">
+          <div className="modal rec-modal" role="dialog" aria-label="Video kaydediliyor">
+            <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}><span className="rec-dot" /> Video kaydediliyor</h2>
+            <div className="rec-preview" ref={recPreview} />
+            <div className="tour-bar static"><div ref={progressBar} /></div>
+            <p className="muted small" style={{ margin: 0 }}>{tour.caption?.title ? `Çekim: ${tour.caption.title}` : "Hazırlanıyor…"} · Bitince dosya kaydedilir. Sekmeyi kapatmayın.</p>
+            <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn ghost" onClick={() => { if (tourRef.current) tourRef.current.cancel = true; }}>İptal</button></div>
+          </div>
+        </div>
+      )}
       {rendering && <RenderDialog program={program} refImages={refImages} capture={capture} onClose={() => setRendering(false)} onSettings={() => { setRendering(false); onSettings?.(); }} />}
     </div>
   );
+}
+
+type Ctx3 = { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; sky: Sky; sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; fill: THREE.AmbientLight; envReal: THREE.Texture };
+
+function setPose(c: { camera: THREE.PerspectiveCamera }, p: CamPose) {
+  c.camera.position.set(...p.pos);
+  c.camera.up.set(0, 1, 0);
+  c.camera.lookAt(...p.target);
+  const near = p.fov > 55 ? 0.05 : 0.1;
+  if (Math.abs(c.camera.fov - p.fov) > 0.01 || c.camera.near !== near) { c.camera.fov = p.fov; c.camera.near = near; c.camera.updateProjectionMatrix(); }
+}
+
+/** Gerçekçi görünümde ışık atmosferi: gündüz, gün batımı, gece (gece pencereler içeriden yanar). */
+function applyAmbience(c: Ctx3, a: Ambience, inside: boolean, L: BuildingLayout) {
+  const u = c.sky.material.uniforms;
+  const center = new THREE.Vector3(L.W / 2, 0, L.D / 2);
+  const dir = a === "gunduz" ? (c.sun.userData.dir as THREE.Vector3).clone()
+    : a === "gunbatimi" ? new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 7), THREE.MathUtils.degToRad(245))
+    : new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 35), THREE.MathUtils.degToRad(150));
+  c.sun.position.copy(center).addScaledVector(dir, 60);
+  c.sun.target.position.copy(center);
+  if (a === "gece") {
+    if (c.sky.parent) c.scene.remove(c.sky);
+    c.scene.background = new THREE.Color(0x0a1220);
+    c.scene.environment = c.envReal;
+    c.scene.environmentIntensity = 0.025;
+    c.sun.color.set(0x9db4ff);
+    c.sun.intensity = 0.45;
+    c.hemi.color.set(0x34466e); c.hemi.groundColor.set(0x0d0f14);
+    c.hemi.intensity = 0.35;
+    c.renderer.toneMappingExposure = 1.05;
+    setGlassGlow(inside ? 0 : 1.2);
+  } else {
+    if (!c.sky.parent) c.scene.add(c.sky);
+    c.scene.background = null;
+    c.scene.environment = c.envReal;
+    u.sunPosition.value.copy(dir);
+    u.turbidity.value = a === "gunbatimi" ? 9 : 4;
+    u.rayleigh.value = a === "gunbatimi" ? 3.2 : 1.4;
+    c.scene.environmentIntensity = a === "gunbatimi" ? 0.05 : 0.18;
+    c.sun.color.set(a === "gunbatimi" ? 0xff7a33 : 0xffffff);
+    c.sun.intensity = a === "gunbatimi" ? 3.4 : 5;
+    c.hemi.color.set(a === "gunbatimi" ? 0xffa86b : 0xffffff); c.hemi.groundColor.set(a === "gunbatimi" ? 0x5a4a5e : 0xb8c4a0);
+    c.hemi.intensity = inside ? 0.5 : a === "gunbatimi" ? 0.35 : 0.1;
+    c.renderer.toneMappingExposure = a === "gunbatimi" ? 0.62 : 0.68;
+    setGlassGlow(a === "gunbatimi" && !inside ? 0.55 : 0);
+  }
+  c.fill.intensity = inside ? 1.6 : 0;
+}
+
+/** Tarayıcının kaydedebildiği video biçimi: önce MP4 (Instagram / WhatsApp doğrudan açar), yoksa WebM. */
+function pickMime(): string {
+  if (typeof MediaRecorder === "undefined") return "";
+  for (const m of ["video/mp4;codecs=avc1.640028", "video/mp4;codecs=avc1.42E01E", "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"])
+    if (MediaRecorder.isTypeSupported(m)) return m;
+  return "";
+}
+
+/** Videoya yazı: alt bant (oda adı, alan) ya da giriş / kapanışta ortada büyük başlık; köşede ofis adı. */
+function drawCaption(g: CanvasRenderingContext2D, W: number, H: number, sh: Shot, local: number, big: boolean, brand: string) {
+  const fade = Math.max(0, Math.min(1, (local - 0.3) / 0.5, (sh.dur - local) / 0.5));
+  const s = Math.min(W, H);
+  g.save();
+  g.textBaseline = "alphabetic";
+  // köşe imzası
+  g.globalAlpha = 0.85;
+  g.font = `600 ${Math.round(s * 0.026)}px Inter, "Segoe UI", Arial, sans-serif`;
+  g.fillStyle = "#fff";
+  g.shadowColor = "rgba(0,0,0,.45)"; g.shadowBlur = s * 0.012;
+  g.fillText(brand, s * 0.045, s * 0.07);
+  g.shadowBlur = 0;
+  if (sh.title && fade > 0) {
+    g.globalAlpha = fade;
+    if (big) {
+      const grad = g.createLinearGradient(0, H * 0.35, 0, H * 0.75);
+      grad.addColorStop(0, "rgba(0,0,0,0)"); grad.addColorStop(0.5, "rgba(0,0,0,.42)"); grad.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = grad; g.fillRect(0, H * 0.35, W, H * 0.4);
+      g.fillStyle = "#fff"; g.textAlign = "center";
+      fitText(g, sh.title, W * 0.86, Math.round(s * 0.085), 700);
+      g.fillText(sh.title, W / 2, H * 0.55);
+      if (sh.sub) { g.globalAlpha = fade * 0.9; fitText(g, sh.sub, W * 0.86, Math.round(s * 0.036), 500); g.fillText(sh.sub, W / 2, H * 0.55 + s * 0.07); }
+    } else {
+      const y0 = H - s * (W < H ? 0.42 : 0.2);
+      const grad = g.createLinearGradient(0, y0 - s * 0.08, 0, H);
+      grad.addColorStop(0, "rgba(0,0,0,0)"); grad.addColorStop(1, "rgba(0,0,0,.55)");
+      g.fillStyle = grad; g.fillRect(0, y0 - s * 0.08, W, H - y0 + s * 0.08);
+      const x = s * 0.06;
+      g.fillStyle = "#e7b26b"; g.fillRect(x, y0 - s * 0.055, s * 0.07, s * 0.008);
+      g.fillStyle = "#fff"; g.textAlign = "left";
+      fitText(g, sh.title, W - 2 * x, Math.round(s * 0.07), 700);
+      g.fillText(sh.title, x, y0 + s * 0.03);
+      if (sh.sub) { g.globalAlpha = fade * 0.9; fitText(g, sh.sub, W - 2 * x, Math.round(s * 0.034), 500); g.fillText(sh.sub, x, y0 + s * 0.085); }
+    }
+  }
+  g.restore();
+}
+function fitText(g: CanvasRenderingContext2D, t: string, max: number, size: number, weight: number) {
+  let px = size;
+  for (;;) {
+    g.font = `${weight} ${px}px Inter, "Segoe UI", Arial, sans-serif`;
+    if (g.measureText(t).width <= max || px <= 10) return;
+    px = Math.floor(px * 0.92);
+  }
 }
 
 /** Render talimatı için oda ve mobilya adları (İngilizce) */

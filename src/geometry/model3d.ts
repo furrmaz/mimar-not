@@ -94,6 +94,12 @@ let fac: Facade = normalizeFacade(undefined);
 let pal: InteriorPalette = interiorStyle(null).palette;
 
 const REAL_GLASS = new THREE.MeshPhysicalMaterial({ color: 0x5f7684, roughness: 0.03, metalness: 0.0, transparent: true, opacity: 0.55, envMapIntensity: 2.2, clearcoat: 1 });
+/** Gece görünümü: pencereler içeriden yanan sıcak ışıkla parlar (0 = kapalı). */
+export function setGlassGlow(v: number) {
+  REAL_GLASS.emissive.set(v > 0 ? 0xffb35c : 0x000000);
+  REAL_GLASS.emissiveIntensity = v;
+  REAL_GLASS.opacity = v > 0 ? 0.85 : 0.55;
+}
 const REAL_FRAME = new THREE.MeshStandardMaterial({ color: 0x2e3033, roughness: 0.45, metalness: 0.5 });
 const REAL_SLAB = new THREE.MeshStandardMaterial({ color: 0xd8d4cc, roughness: 0.85 });
 

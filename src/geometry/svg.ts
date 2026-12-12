@@ -59,7 +59,8 @@ function antet(w: number, y: number, m: SheetMeta) {
   return out.join("");
 }
 
-function svgDoc(w: number, h: number, body: string, meta?: SheetMeta) {
+/** Paftalı SVG belgesi (antet kutusu altta). Diğer pafta üreticileri (analiz, listeler, detaylar) de kullanır. */
+export function svgDoc(w: number, h: number, body: string, meta?: SheetMeta) {
   if (meta) {
     w = Math.max(w, 760);
     body += antet(w, h + 4, meta);
@@ -68,7 +69,7 @@ function svgDoc(w: number, h: number, body: string, meta?: SheetMeta) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w.toFixed(0)} ${h.toFixed(0)}" width="${w.toFixed(0)}" height="${h.toFixed(0)}" ${FONT}><rect width="100%" height="100%" fill="#ffffff"/>${body}</svg>`;
 }
 
-function text(x: number, y: number, t: string, size = 12, opts: { anchor?: string; weight?: number; fill?: string; rotate?: number; halo?: string } = {}) {
+export function text(x: number, y: number, t: string, size = 12, opts: { anchor?: string; weight?: number; fill?: string; rotate?: number; halo?: string } = {}) {
   const halo = opts.halo ? ` stroke="${opts.halo}" stroke-width="3" stroke-linejoin="round" paint-order="stroke"` : "";
   const rot = opts.rotate ? ` transform="rotate(${opts.rotate} ${x.toFixed(1)} ${y.toFixed(1)})"` : "";
   return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${size}" text-anchor="${opts.anchor ?? "middle"}" font-weight="${opts.weight ?? 400}" fill="${opts.fill ?? INK}"${halo}${rot}>${esc(t)}</text>`;
@@ -106,6 +107,12 @@ export function planFrame(L: BuildingLayout, floor: FloorLayout) {
   const invX = (px: number) => px / S - M;
   const invY = (py: number) => L.D + outDepth + M - (py - titleH) / S;
   return { M, S, Wm, Dm, titleH, outDepth, outFront, X, Y, invX, invY, width: Wm * S, height: Dm * S + titleH };
+}
+
+/** Kat planı paftasının tam boyutu (antet dahil): plan üstü katmanların viewBox'ı bununla aynı olmalı. */
+export function planSheetSize(L: BuildingLayout, floor: FloorLayout) {
+  const fr = planFrame(L, floor);
+  return { width: Math.max(fr.width, 760), height: fr.height + ANTET_H };
 }
 
 export interface PlanMark { x: number; y: number; r: number; color?: string; active?: boolean }

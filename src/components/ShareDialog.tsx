@@ -47,7 +47,7 @@ export function ShareDialog({ program, projectId, onClose }: { program: Program;
     <div className="modal-bg" onClick={onClose}>
       <div className="modal share-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-labelledby="share-title">
         <h2 id="share-title">Müşteriyle paylaş</h2>
-        <p className="muted small" style={{ margin: 0 }}>Müşteriniz bağlantıyı telefonundan ya da bilgisayarından açar; 3D modeli döndürür, planlara ve cephelere bakar, yorum bırakır. Giriş yapması gerekmez. Görüşme notlarınız ve görselleriniz paylaşılmaz.</p>
+        <p className="muted small" style={{ margin: 0 }}>Müşteriniz bağlantıyı telefonundan ya da bilgisayarından açar; sunum turunu izler (havadan, cepheler, odalar, gün batımı, gece), odaların içinde gezer, planlara ve cephelere bakar, plan üstüne işaretleyerek yorum bırakır. Giriş yapması gerekmez. Görüşme notlarınız ve görselleriniz paylaşılmaz.</p>
         {rows === null && <p className="muted">Yükleniyor…</p>}
         {rows !== null && !mine && <button className="btn" disabled={busy} onClick={publish}>{busy ? "Oluşturuluyor…" : "Paylaşım bağlantısı oluştur"}</button>}
         {mine && (
@@ -63,7 +63,7 @@ export function ShareDialog({ program, projectId, onClose }: { program: Program;
             {(comments[mine.token] ?? []).length === 0 && <p className="muted small" style={{ margin: 0 }}>Henüz yorum yok.</p>}
             <ul className="share-comments">
               {(comments[mine.token] ?? []).slice().reverse().map((c) => (
-                <li key={c.id}><b>{c.name || "Müşteri"}</b> <span className="muted small">{new Date(c.at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span><div>{c.text}</div></li>
+                <li key={c.id}>{c.pin && <span className="pin-tag">📍 plan</span>}<b>{c.name || "Müşteri"}</b> <span className="muted small">{new Date(c.at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span><div>{c.text}</div></li>
               ))}
             </ul>
           </>

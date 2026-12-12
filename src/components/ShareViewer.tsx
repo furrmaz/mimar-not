@@ -6,6 +6,8 @@ import { elevationSVG, FACADE_NAMES, planSVG, sectionSVG, sitePlanSVG, type Faca
 import { areaTable } from "../geometry/roomcheck";
 import { getPublicShare, postShareComment, type PublicShare, type ShareComment } from "../cloud";
 import { ThreeView } from "./ThreeView";
+import { PinOverlay } from "./PlanNotes";
+import { roomAt } from "../geometry/analysis";
 
 type Tab = "3d" | "plan" | "cephe" | "vaziyet";
 const NAME_KEY = "planhane.share.name";
@@ -23,6 +25,8 @@ export function ShareViewer({ token }: { token: string }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
+  /** Plan üstüne yorum bırakma */
+  const [pinning, setPinning] = useState(false);
 
   useEffect(() => {
     getPublicShare(token).then((d) => { setData(d); setComments(d.comments); document.title = `${d.title} · Planhane`; }, (e) => setErr((e as Error).message));
@@ -39,6 +43,19 @@ export function ShareViewer({ token }: { token: string }) {
 
   const fl = layout.floors[Math.min(floor, layout.floors.length - 1)];
   const total = areaTable(layout).total;
+  const pinComment = async (p: { x: number; y: number; w?: number; h?: number }, t: string) => {
+    setSending(true); setSent(null);
+    try {
+      const cx = p.w ? p.x + p.w / 2 : p.x, cy = p.h ? p.y + p.h / 2 : p.y;
+      const r = roomAt(fl, cx, cy);
+      setComments(await postShareComment(token, name.trim(), r ? `${r.name}: ${t}` : t, { level: fl.level, x: cx, y: cy, block: multi ? block : undefined }));
+      setSent("Plan üstündeki yorumunuz mimarınıza iletildi.");
+      setPinning(false);
+    } catch (e) { setSent((e as Error).message); }
+    finally { setSending(false); }
+  };
+  const pins = comments.map((c, i) => ({ c, i })).filter(({ c }) => c.pin && c.pin.level === fl.level && (c.pin.block == null || c.pin.block === block))
+    .map(({ c, i }) => ({ id: String(c.id), n: i + 1, x: c.pin!.x, y: c.pin!.y, color: "#7048e8", title: `${c.name || "Yorum"}: ${c.text}` }));
   const send = async () => {
     if (text.trim().length < 2) return;
     setSending(true); setSent(null);
@@ -73,11 +90,20 @@ export function ShareViewer({ token }: { token: string }) {
         ))}
       </nav>
       <div className="share-body">
-        {tab === "3d" && <ThreeView layout={layout} program={view} viewer />}
+        {tab === "3d" && <ThreeView layout={layout} program={view} viewer credits={[data.office].filter(Boolean)} />}
         {tab === "plan" && (
           <>
             <div className="subtabs">{layout.floors.map((f, i) => <button key={f.level} className={fl === f ? "active" : ""} onClick={() => setFloor(i)}>{f.name}</button>)}</div>
-            <div className="share-sheet" dangerouslySetInnerHTML={{ __html: planSVG(layout, fl, view) }} />
+            <div className="share-pin-bar">
+              <button className={`btn small ${pinning ? "primary" : "ghost"}`} onClick={() => setPinning(!pinning)}>{pinning ? "İşaretlemeyi bitir" : "📍 Plan üstüne yorum bırak"}</button>
+              <span className="muted small">{pinning ? "Değişmesini istediğiniz yere dokunun ve yazın. Mimarınız yorumu plandaki yeriyle görür." : pins.length ? `Bu katta ${pins.length} yorum işaretli.` : "Bir odaya dokunup doğrudan o oda için yorum yazabilirsiniz."}</span>
+            </div>
+            <div className="share-sheet with-pins">
+              <div className="sheet-canvas">
+                <div dangerouslySetInnerHTML={{ __html: planSVG(layout, fl, view) }} />
+                <PinOverlay L={layout} floor={fl} pins={pins} placing={pinning && !sending} onSave={(p, t) => void pinComment(p, t)} placeholder="Ör: burası daha geniş olsun, mutfak bahçeye açılsın" />
+              </div>
+            </div>
           </>
         )}
         {tab === "cephe" && (
@@ -102,7 +128,7 @@ export function ShareViewer({ token }: { token: string }) {
         {comments.length > 0 && (
           <ul className="share-comments">
             {comments.slice().reverse().map((c) => (
-              <li key={c.id}><b>{c.name || "Yorum"}</b> <span className="muted small">{new Date(c.at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span><div>{c.text}</div></li>
+              <li key={c.id}>{c.pin && <span className="pin-tag">📍 {layout.floors.find((f) => f.level === c.pin!.level)?.name ?? "plan"}</span>}<b>{c.name || "Yorum"}</b> <span className="muted small">{new Date(c.at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span><div>{c.text}</div></li>
             ))}
           </ul>
         )}

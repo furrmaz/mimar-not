@@ -34,9 +34,14 @@ const ok = (c: boolean, m: string) => { console.log(c ? "✓" : "✗", "paylaş�
   ok((await call(`/api/public/share/${t}/comments`, { body: { name: "Ayşe", text: "" } })).s === 400, "boş yorum reddedilir");
   const cm = await call(`/api/public/share/${t}/comments`, { body: { name: "Ayşe", text: "Salon biraz daha büyük olabilir mi?" } });
   ok(cm.s === 200 && cm.j.comments.length === 1 && cm.j.comments[0].ip === undefined, "yorum eklenir, IP dönmez");
+  const pinned = await call(`/api/public/share/${t}/comments`, { body: { name: "Ayşe", text: "Burada duş olsun", pin: { level: 1, x: 4.25, y: 6.5 } } });
+  ok(pinned.s === 200 && pinned.j.comments[1].pin?.level === 1 && pinned.j.comments[1].pin?.x === 4.25 && pinned.j.comments[0].pin === null, "plan üstü yorum konumu saklanır");
+  const badPin = await call(`/api/public/share/${t}/comments`, { body: { text: "garip", pin: { level: "x", x: 1e9 } } });
+  ok(badPin.s === 200 && badPin.j.comments[2].pin === null, "geçersiz konum yok sayılır");
+  ok((await call(`/api/share/${t}/comments`, { tok: a })).j.comments[1].pin?.y === 6.5, "mimar yorum konumunu görür");
   ok((await call(`/api/share/${t}/comments`, { tok: b })).s === 404, "başka hesap yorumları göremez");
   const list = await call("/api/share", { tok: a });
-  ok(list.j.shares.length === 1 && list.j.shares[0].comments === 1 && list.j.shares[0].views >= 1, "mimar listesinde yorum ve görüntülenme sayısı");
+  ok(list.j.shares.length === 1 && list.j.shares[0].comments === 3 && list.j.shares[0].views >= 1, "mimar listesinde yorum ve görüntülenme sayısı");
   ok((await call("/api/share", { tok: b })).j.shares.length === 0, "başka hesabın listesi boş");
   ok((await call(`/api/share/${t}`, { tok: b, method: "DELETE" })).s === 404, "başka hesap bağlantıyı kapatamaz");
   ok((await call(`/api/share/${t}`, { tok: a, method: "DELETE" })).s === 200, "mimar bağlantıyı kapatır");

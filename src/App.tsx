@@ -9,10 +9,16 @@ import { ProgramEditor } from "./components/ProgramEditor";
 import { ZoningPanel } from "./components/ZoningPanel";
 import { ThreeView } from "./components/ThreeView";
 import { AuditPanel } from "./components/AuditPanel";
+import { SheetsPanel } from "./components/SheetsPanel";
+import { PinOverlay, PlanNotesCard, newNoteId, notesToRevision } from "./components/PlanNotes";
+import { listShares, shareComments } from "./cloud";
+import { analysisSVG } from "./geometry/analysis";
+import { openingScheduleSVG, roomScheduleSVG } from "./geometry/schedules";
+import { DETAILS, detailSVG } from "./geometry/details";
 import { projectAudit, type AuditItem } from "./geometry/audit";
 import { briefChecks } from "./components/RequirementsCard";
 import { SvgSheet } from "./components/SvgSheet";
-import { download, fromProjectFile, generateProgram, lastGen, loadProjects, newProject, saveOutput, saveProjects, setCurrentProject, slug, toProjectFile, type Project } from "./store";
+import { type PlanNote, download, fromProjectFile, generateProgram, lastGen, loadProjects, newProject, saveOutput, saveProjects, setCurrentProject, slug, toProjectFile, type Project } from "./store";
 import { SAMPLE_NOTES, SAMPLE_PROGRAM } from "./sample";
 import { useDictation } from "./useDictation";
 import { AreasPanel, IssueList } from "./components/AreasPanel";
@@ -41,13 +47,14 @@ import { cachedMe, cloudConfigured, onAccount, refreshMe, signedIn, type Me } fr
 /** Demo derlemesi (VITE_DEMO=1): API ve indirmeler olmadan, örnek projeyle açılır. */
 const DEMO = import.meta.env.VITE_DEMO === "1";
 
-type Tab = "program" | "plan" | "section" | "elevation" | "3d" | "zoning" | "areas" | "audit";
+type Tab = "program" | "plan" | "section" | "elevation" | "3d" | "zoning" | "areas" | "audit" | "sheets";
 const TABS: { id: Tab; label: string }[] = [
   { id: "program", label: "Program" },
   { id: "plan", label: "Kat Planları" },
   { id: "section", label: "Kesit" },
   { id: "elevation", label: "Cepheler" },
   { id: "3d", label: "3D Model" },
+  { id: "sheets", label: "Analiz & Listeler" },
   { id: "zoning", label: "İmar & Vaziyet" },
   { id: "areas", label: "Alanlar & Maliyet" },
   { id: "audit", label: "Denetim" },
@@ -144,6 +151,32 @@ export default function App() {
   const [focus, setFocus] = useState<AuditItem | null>(null);
   const [showMep, setShowMep] = useState(false);
   const [showMarks, setShowMarks] = useState(false);
+  /** Plan üstü not bırakma modu ve seçili not */
+  const [noting, setNoting] = useState(false);
+  const [activeNote, setActiveNote] = useState<string | null>(null);
+  const planNotes = project.planNotes ?? [];
+  const setPlanNotes = (n: PlanNote[]) => update({ planNotes: n });
+  const applyNotes = async (open: PlanNote[]) => {
+    if (!layout || !open.length) return;
+    const ids = new Set(open.map((n) => n.id));
+    if (await revise(notesToRevision(layout, open))) {
+      // revise projeyi güncelledi; notları en güncel listeden işaretle
+      setProjects((list) => list.map((p) => (p.id === project.id ? { ...p, planNotes: (p.planNotes ?? []).map((n) => (ids.has(n.id) ? { ...n, done: true } : n)) } : p)));
+      setToast(`${open.length} not uygulandı. Beğenmezseniz 'Geri al'.`);
+    }
+  };
+  const importComments = async () => {
+    try {
+      const mine = (await listShares()).find((r) => r.projectId === project.id);
+      if (!mine) { setToast("Bu proje için paylaşım bağlantısı yok. Önce 'Müşteriyle paylaş'."); return; }
+      const list = await shareComments(mine.token);
+      const have = new Set(planNotes.map((n) => n.commentId).filter((v) => v != null));
+      const fresh = list.filter((c) => !have.has(c.id) && (c.pin?.block == null || c.pin.block === blockSel));
+      if (!fresh.length) { setToast("Yeni müşteri yorumu yok."); return; }
+      setPlanNotes([...planNotes, ...fresh.map((c) => ({ id: newNoteId(), level: c.pin ? c.pin.level : null, x: c.pin?.x ?? 0, y: c.pin?.y ?? 0, text: c.text, from: c.name || "Müşteri", commentId: c.id, at: c.at }))]);
+      setToast(`${fresh.length} müşteri yorumu nota eklendi.`);
+    } catch (e) { setError((e as Error).message); }
+  };
   useEffect(() => {
     if (layout && floorIdx >= layout.floors.length) setFloorIdx(0);
   }, [layout, floorIdx]);
@@ -474,7 +507,7 @@ export default function App() {
                   <button className="btn ghost small" onClick={() => saveOutput(`${program!.projectName}-program`, "json", JSON.stringify(program, null, 2))}>JSON</button>
                   {!isNative() && <button className="btn small" onClick={() => void savePDF("set")}>Çizim seti (PDF)</button>}
                   {!isNative() && <button className="btn small" onClick={() => void savePDF("sunum")} title="Müşteriye verilecek sunum: kapak, proje özeti, mekân listesi, renkli planlar, cepheler ve yaklaşık maliyet">Müşteri sunumu (PDF)</button>}
-                  {CLOUD && <button className="btn small" onClick={() => setShowShare(true)} title="Müşterinize salt okunur bağlantı gönderin: 3D modeli döndürür, planlara bakar, yorum bırakır">Müşteriyle paylaş</button>}
+                  {CLOUD && <button className="btn small" onClick={() => setShowShare(true)} title="Müşterinize salt okunur bağlantı gönderin: sunum turunu izler, odaları gezer, plan üstüne yorum bırakır">Müşteriyle paylaş</button>}
                 </div>
               </nav>
               <div className="tab-body">
@@ -501,7 +534,10 @@ export default function App() {
                       <span className="spacer" />
                       <button className={showMep ? "active" : ""} onClick={() => setShowMep(!showMep)} title="Islak hacim şaftları, pis su / temiz su hatları, elektrik panosu ve kombi (avan şema)">Tesisat şeması</button>
                       <button className={showMarks ? "active" : ""} onClick={() => { setShowMarks(!showMarks); setFocus(null); }} title="Denetimde bulunan sorunları bu katta daireyle göster">Denetim işaretleri</button>
-                      <button className={editPlan ? "active" : ""} onClick={() => setEditPlan(!editPlan)} title="Oda sınırlarını ve hol bandını sürükleyerek değiştir">
+                      <button className={noting ? "active" : ""} onClick={() => { setNoting(!noting); setEditPlan(false); }} title="Plana nokta ya da çerçeve not bırak; sonra Planhane hepsini sırayla düzeltsin">
+                        {noting ? "Not bırakmayı bitir" : "📌 Not bırak"}{planNotes.filter((n) => !n.done).length ? ` (${planNotes.filter((n) => !n.done).length})` : ""}
+                      </button>
+                      <button className={editPlan ? "active" : ""} onClick={() => { setEditPlan(!editPlan); setNoting(false); }} title="Oda sınırlarını ve hol bandını sürükleyerek değiştir">
                         {editPlan ? "Düzenlemeyi bitir" : "✎ Sınırları düzenle"}
                       </button>
                       {(view.design?.cols || view.design?.frontDepth != null) && (
@@ -517,6 +553,7 @@ export default function App() {
                         <span>Avan şemadır; kesin güzergâh tesisat projesinde belirlenir. DXF'te P-SAFT, P-PIS-SU, P-TEMIZ-SU, E-PANO katmanlarında (kapalı gelir).</span>
                       </div>
                     )}
+                    {noting && <div className="muted small" style={{ marginBottom: 8 }}>Bir noktaya tıklayın ya da bir bölgeyi sürükleyip çerçeveleyin, ne değişmesini istediğinizi yazın (Enter). Notlar aşağıda listelenir; <b>Notları uygula</b> ile Planhane hepsini sırayla düzeltir.</div>}
                     {editPlan && <div className="muted small" style={{ marginBottom: 8 }}>Turuncu kesikli çizgileri sürükleyin: dikey olanlar yan yana odaların sınırı, yatay olan hol bandının yeri (tüm katlarda birlikte kayar). 5 cm adımla oturur.</div>}
                     <SvgSheet
                       svg={planSVG(layout, layout.floors[floorIdx] ?? layout.floors[0], view, {
@@ -532,8 +569,21 @@ export default function App() {
                         })(),
                       })}
                       name={`${view.projectName}-${layout.floors[floorIdx]?.name}`}
-                      overlay={editPlan ? <PlanEditOverlay L={layout} floor={layout.floors[floorIdx] ?? layout.floors[0]} program={view} onChange={setView} /> : undefined}
+                      overlay={editPlan ? <PlanEditOverlay L={layout} floor={layout.floors[floorIdx] ?? layout.floors[0]} program={view} onChange={setView} /> : (() => {
+                        const fl = layout.floors[floorIdx] ?? layout.floors[0];
+                        const pins = planNotes.map((n, i) => ({ n, i })).filter(({ n }) => n.level === fl.level)
+                          .map(({ n, i }) => ({ id: n.id, n: i + 1, x: n.x, y: n.y, w: n.w, h: n.h, done: n.done, color: n.from ? "#7048e8" : undefined, title: `${n.from ? n.from + ": " : ""}${n.text}` }));
+                        return (pins.length || noting) ? (
+                          <PinOverlay L={layout} floor={fl} pins={pins} placing={noting} active={activeNote} onPick={setActiveNote}
+                            onSave={(p, text) => setPlanNotes([...planNotes, { id: newNoteId(), level: fl.level, ...p, text, at: Date.now() }])} />
+                        ) : undefined;
+                      })()}
                     />
+                    {(noting || planNotes.length > 0) && (
+                      <PlanNotesCard L={layout} notes={planNotes} busy={busy} active={activeNote} onChange={setPlanNotes} onApply={(o) => void applyNotes(o)}
+                        onImport={CLOUD ? () => void importComments() : undefined}
+                        onLocate={(n) => { setActiveNote(n.id); const i = layout.floors.findIndex((f) => f.level === n.level); if (i >= 0) setFloorIdx(i); }} />
+                    )}
                     {(() => {
                       const fl = layout.floors[floorIdx] ?? layout.floors[0];
                       const here = issues.filter((i) => !i.soft && i.floor === fl.name);
@@ -559,7 +609,8 @@ export default function App() {
                     <SvgSheet svg={elevationSVG(layout, view, facade)} name={`${view.projectName}-${FACADE_NAMES[facade]}`} />
                   </>
                 )}
-                {tab === "3d" && <ThreeView layout={layout} program={view} audit={audit} refImages={project.refImages ?? []} onSettings={() => setShowSettings(true)} onChange={DEMO ? undefined : setView} />}
+                {tab === "3d" && <ThreeView layout={layout} program={view} audit={audit} credits={[office.office || office.architect, office.office ? office.architect : "", office.contact].filter(Boolean)} refImages={project.refImages ?? []} onSettings={() => setShowSettings(true)} onChange={DEMO ? undefined : setView} />}
+                {tab === "sheets" && <SheetsPanel program={view} layout={layout} />}
                 {tab === "zoning" && <ZoningPanel program={view} layout={layout} onChange={setView} />}
                 {tab === "areas" && <AreasPanel program={view} layout={layout} />}
                 {tab === "audit" && audit && (
@@ -590,8 +641,12 @@ function PrintSet({ program, root, layout, office }: { program: Program; root: P
       ...L.floors.map((f) => planSVG(L, f, v)),
       sectionSVG(L, v),
       ...(Object.keys(FACADE_NAMES) as Facade[]).map((f) => elevationSVG(L, v, f)),
+      ...L.floors.map((f) => analysisSVG(L, f, v)),
+      roomScheduleSVG(L, v),
+      openingScheduleSVG(L, v),
     ];
-    if (!isMultiBlock(root)) return [...one(program, layout), sitePlanSVG(layout, program)];
+    const details = DETAILS.filter((d) => d.id !== "parapet" || layout.roof === "duz").map((d) => detailSVG(d.id, program, layout));
+    if (!isMultiBlock(root)) return [...one(program, layout), sitePlanSVG(layout, program), ...details];
     // çok bloklu: vaziyet planı + her blok tipi bir kez (aynı bloklar tekrar edilmez)
     const seen = new Set<string>();
     const out = [sitePlanSVG(layout, program)];
@@ -604,7 +659,7 @@ function PrintSet({ program, root, layout, office }: { program: Program; root: P
       const vv = same.length > 1 ? { ...v, projectName: `${root.projectName} · ${same.join(", ")}` } : v;
       out.push(...one(vv, buildLayout(vv)));
     });
-    return out;
+    return [...out, ...details];
   }, [program, root, layout]);
   const units = isMultiBlock(root) ? unitCounts(root) : [];
   const ref = useRef<HTMLDivElement>(null);

@@ -18,6 +18,23 @@ export interface Project {
   refImages?: string[];
   /** Geri almak için önceki programlar (en yeni sonda) */
   history?: { program: Program; label: string; at: number }[];
+  /** Plan üstü notlar (mimarın ve müşterinin) */
+  planNotes?: PlanNote[];
+}
+
+/** Plan üstüne bırakılan not: nokta (w/h yok) ya da kutu. Planhane'ye toplu düzeltme olarak gönderilir. */
+export interface PlanNote {
+  id: string;
+  /** Kat seviyesi; null = konumsuz genel not */
+  level: number | null;
+  x: number; y: number; w?: number; h?: number;
+  text: string;
+  done?: boolean;
+  /** Müşteri paylaşım bağlantısından geldiyse yorum yapanın adı */
+  from?: string;
+  /** Aynı müşteri yorumunu iki kez almamak için */
+  commentId?: number;
+  at: number;
 }
 
 export interface ProjectFile {
@@ -29,11 +46,12 @@ export interface ProjectFile {
   brief?: Brief;
   refImages?: string[];
   history?: Project["history"];
+  planNotes?: PlanNote[];
   savedAt: string;
 }
 
 export function toProjectFile(p: Project): string {
-  const f: ProjectFile = { format: "mimarnot", version: 1, title: p.title, notes: p.notes, program: p.program, brief: p.brief, refImages: p.refImages, history: p.history, savedAt: new Date().toISOString() };
+  const f: ProjectFile = { format: "mimarnot", version: 1, title: p.title, notes: p.notes, program: p.program, brief: p.brief, refImages: p.refImages, history: p.history, planNotes: p.planNotes, savedAt: new Date().toISOString() };
   return JSON.stringify(f, null, 2);
 }
 
@@ -44,7 +62,7 @@ export function fromProjectFile(text: string): Project {
     return { ...newProject(data.clientName || data.projectName || "İçe aktarılan"), program: data as Program };
   }
   if (!data || data.format !== "mimarnot") throw new Error("Bu dosya bir Planhane projesi değil.");
-  return { ...newProject(data.title || "Proje"), notes: data.notes ?? "", program: data.program ?? null, brief: data.brief, refImages: data.refImages, history: data.history };
+  return { ...newProject(data.title || "Proje"), notes: data.notes ?? "", program: data.program ?? null, brief: data.brief, refImages: data.refImages, history: data.history, planNotes: data.planNotes };
 }
 
 const KEY = "mimar-not.projects.v1";
@@ -124,6 +142,7 @@ export function setCurrentProject(name: string) {
 
 const MIME: Record<string, string> = {
   svg: "image/svg+xml", png: "image/png", dxf: "application/dxf", glb: "model/gltf-binary", json: "application/json", pdf: "application/pdf", ifc: "application/x-step",
+  mp4: "video/mp4", webm: "video/webm", csv: "text/csv;charset=utf-8",
 };
 
 /** Çıktıyı kaydet: masaüstünde "Farklı kaydet" penceresi, tarayıcıda indirme. */
