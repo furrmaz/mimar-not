@@ -21,6 +21,10 @@ import { SvgSheet } from "./components/SvgSheet";
 import { type PlanNote, download, fromProjectFile, generateProgram, lastGen, loadProjects, newProject, saveOutput, saveProjects, setCurrentProject, slug, toProjectFile, type Project } from "./store";
 import { SAMPLE_NOTES, SAMPLE_PROGRAM } from "./sample";
 import { useDictation } from "./useDictation";
+import { MeetingRecorder } from "./components/MeetingRecorder";
+import { RenovationCard } from "./components/RenovationCard";
+import { ComparePanel } from "./components/ComparePanel";
+import type { Reno } from "./store";
 import { AreasPanel, IssueList, costBlocksOf } from "./components/AreasPanel";
 import { AdjacencyCard, MassingPicker, StylePicker, VariantPicker } from "./components/Variants";
 import { PlanEditOverlay } from "./components/PlanEditor";
@@ -52,7 +56,7 @@ import { cachedMe, cloudConfigured, onAccount, refreshMe, signedIn, type Me } fr
 /** Demo derlemesi (VITE_DEMO=1): API ve indirmeler olmadan, örnek projeyle açılır. */
 const DEMO = import.meta.env.VITE_DEMO === "1";
 
-type Tab = "program" | "plan" | "section" | "elevation" | "3d" | "zoning" | "areas" | "audit" | "sheets";
+type Tab = "program" | "plan" | "section" | "elevation" | "3d" | "zoning" | "areas" | "audit" | "sheets" | "compare";
 const TABS: { id: Tab; label: string }[] = [
   { id: "program", label: "Program" },
   { id: "plan", label: "Kat Planları" },
@@ -186,6 +190,7 @@ export default function App() {
       setToast(`${fresh.length} müşteri yorumu nota eklendi.`);
     } catch (e) { setError((e as Error).message); }
   };
+  useEffect(() => { if (tab === "compare" && !project.existing) setTab("plan"); }, [tab, project.existing]);
   useEffect(() => {
     if (layout && floorIdx >= layout.floors.length) setFloorIdx(0);
   }, [layout, floorIdx]);
@@ -212,6 +217,36 @@ export default function App() {
       syncGen();
       // telefonda: sonuç notların altında kalmasın
       if (window.innerWidth < 900) setTimeout(() => document.querySelector(".workspace")?.scrollIntoView({ behavior: "smooth" }), 100);
+    } catch (e) {
+      if (!isAbort(e)) { setError((e as Error).message); syncGen(); }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Mevcut plan üzerinden: rölöveden mevcut durumu çıkar ya da tadilat / dönüşüm önerisi üret */
+  const runReno = async (task: "existing" | "tadilat" | "donusum", reno?: Reno) => {
+    if (DEMO) { setError("Bu demo sürümünde yapay zekâ bağlantısı yok."); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      if (task === "existing") {
+        const images = (project.refImages ?? []).map(dataUrlToImage).filter(Boolean) as { mediaType: string; data: string }[];
+        const p = applyBrief(await generateProgram(project.notes, null, { brief: briefForPrompt(project.brief), images, task }, startCall()), project.brief);
+        update({ existing: p, program: p, title: p.clientName || p.projectName || project.title, history: pushHistory(project, "Mevcut durum okunmadan önce") });
+        setTab("plan");
+        setToast("Mevcut durum çıkarıldı. Planı kontrol edin, gerekirse düzeltip 'Ekrandakini mevcut durum yap' deyin; sonra öneri üretin.");
+      } else {
+        if (!project.existing) return;
+        // mevcut plan görselleri yeniden gönderilmez (mevcut durum zaten okundu)
+        let p = applyBrief(await generateProgram(project.notes, null, { brief: briefForPrompt(project.brief), task, existingProgram: project.existing, ownerGain: reno?.ownerGain }, startCall()), project.brief);
+        // tadilatta mevcut planın yerleşim seçenekleri (alternatif, sütun sınırları, kütle) korunur: duvarlar mümkün olduğunca yerinde kalır
+        if (task === "tadilat" && project.existing.design) p = { ...p, design: structuredClone(project.existing.design) };
+        update({ program: p, reno: reno ?? project.reno, title: p.clientName || p.projectName || project.title, history: pushHistory(project, task === "tadilat" ? "Tadilat önerisinden önce" : "Dönüşüm önerisinden önce") });
+        setTab("compare");
+        setToast(task === "tadilat" ? "Tadilat önerisi hazır. 'Mevcut ↔ Öneri' sekmesinde yıkım / yapım planını görün." : "Dönüşüm önerisi hazır. 'Mevcut ↔ Öneri' sekmesinde hak sahibi eşleştirmesini görün.");
+      }
+      syncGen();
     } catch (e) {
       if (!isAbort(e)) { setError((e as Error).message); syncGen(); }
     } finally {
@@ -453,6 +488,7 @@ export default function App() {
               </button>
             )}
           </div>
+          {!DEMO && <MeetingRecorder projectName={program?.projectName || project.title} onAppend={(text) => setProjects((list) => list.map((p) => (p.id === project.id ? { ...p, notes: (p.notes.trimEnd() + text).replace(/^\s+/, ""), updatedAt: Date.now() } : p)))} />}
           <textarea
             value={project.notes + (dictation.interim ? " " + dictation.interim : "")}
             onChange={(e) => update({ notes: e.target.value })}
@@ -465,6 +501,15 @@ export default function App() {
             onImages={(imgs) => update({ refImages: imgs })}
             onError={setError}
           />
+          {!DEMO && (
+            <RenovationCard existing={project.existing} program={program} reno={project.reno} busy={busy} hasRefs={(project.refImages?.length ?? 0) > 0}
+              onExtract={() => void runReno("existing")}
+              onUseCurrent={() => { if (program) { update({ existing: structuredClone(program) }); setToast("Ekrandaki proje mevcut durum olarak kaydedildi."); } }}
+              onPropose={(r) => void runReno(r.mode, r)}
+              onReno={(r) => update({ reno: r })}
+              onCompare={() => setTab("compare")}
+              onClear={() => { update({ existing: null }); if (tab === "compare") setTab("plan"); }} />
+          )}
           <div className="actions">
             <button className="btn primary" disabled={busy || !canGenerate} onClick={() => run("new")}>
               {busy ? "Planhane programı çıkarıyor…" : "Proje üret"}
@@ -521,7 +566,7 @@ export default function App() {
           ) : (
             <>
               <nav className="tabs">
-                {TABS.map((t) => (
+                {(project.existing ? [...TABS, { id: "compare" as Tab, label: "Mevcut ↔ Öneri" }] : TABS).map((t) => (
                   <button key={t.id} className={tab === t.id ? "active" : ""} onClick={() => setTab(t.id)}>{t.label}{t.id === "audit" && audit ? ` (${audit.open})` : ""}</button>
                 ))}
                 <span className="spacer" />
@@ -644,6 +689,7 @@ export default function App() {
                   </>
                 )}
                 {tab === "3d" && <ThreeView layout={layout} program={view} audit={audit} credits={[office.office || office.architect, office.office ? office.architect : "", office.contact].filter(Boolean)} refImages={project.refImages ?? []} onSettings={() => setShowSettings(true)} onChange={DEMO ? undefined : setView} />}
+                {tab === "compare" && project.existing && program && <ComparePanel existing={project.existing} proposal={program} reno={project.reno ?? { mode: "tadilat" }} onReno={(r) => update({ reno: r })} />}
                 {tab === "sheets" && <SheetsPanel program={view} layout={layout} />}
                 {tab === "zoning" && <ZoningPanel program={view} layout={layout} onChange={setView} />}
                 {tab === "areas" && <AreasPanel program={view} layout={layout} onPrintCost={isNative() ? undefined : () => void savePDF("maliyet")} />}

@@ -4,7 +4,7 @@ import { blockView } from "../src/geometry/blocks";
 import { DEFAULT_COST, MINISTRY_2026, costReport, ministryClassFor } from "../src/geometry/costreport";
 import { DEFAULT_PRICES, OLD_DEFAULT_PRICES, upgradePrices } from "../src/geometry/takeoff";
 import { smartHomePlan, smartMarkers } from "../src/geometry/smarthome";
-import { compareVersions, diffSummary } from "../src/geometry/compare";
+import { compareVersions, diffSummary } from "../src/geometry/versiondiff";
 import { planSVG } from "../src/geometry/svg";
 import { zoningCheck } from "../src/geometry/zoning";
 import { SAMPLE_PROGRAM } from "../src/sample";

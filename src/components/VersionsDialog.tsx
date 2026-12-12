@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Program } from "../shared/schema";
 import { toProjectFile, type Project } from "../store";
 import { CloudError, createTeamProject, getTeam, getTeamProject, getTeamVersion, requestAccountDialog, saveTeamVersion, signedIn, type Team, type TeamVersion } from "../cloud";
-import { compareVersions, diffSummary } from "../geometry/compare";
+import { compareVersions, diffSummary } from "../geometry/versiondiff";
 import { CompareView } from "./CompareView";
 
 /** Ortak projeye gönderilen içerik: geri alma geçmişi gönderilmez (sürümler zaten geçmiştir) */

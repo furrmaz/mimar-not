@@ -8,10 +8,11 @@ import { interiorChecks } from "./interior";
 import { furnishFloor } from "./furniture";
 import { mepPlan, windowArea } from "./mep";
 import { legacyStairInfo } from "./stair";
+import { regulationChecks, type RegFacts } from "./regulation";
 
 /** hata: yönetmeliğe ya da plana aykırı; uyari: düzeltilmesi gereken; oneri: iyi uygulama, sayılmaz */
 export type AuditSeverity = "hata" | "uyari" | "oneri";
-export type AuditCategory = "İmar" | "Asgari ölçü" | "Gün ışığı" | "Merdiven" | "İç mekân" | "Tesisat" | "Müşteri isteği";
+export type AuditCategory = "İmar" | "Yönetmelik" | "Asgari ölçü" | "Gün ışığı" | "Merdiven" | "İç mekân" | "Tesisat" | "Müşteri isteği";
 export interface AuditItem {
   id: string;
   severity: AuditSeverity;
@@ -21,10 +22,14 @@ export interface AuditItem {
   level?: number;
   floor?: string;
   at?: { x: number; y: number; r: number };
+  /** Kural kimliği (testler ve filtre için), ör. "siginak-yok" */
+  rule?: string;
+  /** Mevzuat dayanağı, ör. "PAİY md. 31" */
+  ref?: string;
 }
-export interface AuditResult { items: AuditItem[]; open: number; errors: number; warnings: number; tips: number; passed: number }
+export interface AuditResult { items: AuditItem[]; open: number; errors: number; warnings: number; tips: number; passed: number; facts?: RegFacts }
 
-export const CATEGORIES: AuditCategory[] = ["İmar", "Asgari ölçü", "Gün ışığı", "Merdiven", "Tesisat", "İç mekân", "Müşteri isteği"];
+export const CATEGORIES: AuditCategory[] = ["İmar", "Yönetmelik", "Asgari ölçü", "Gün ışığı", "Merdiven", "Tesisat", "İç mekân", "Müşteri isteği"];
 
 const HABITABLE: PlacedRoom["type"][] = ["salon", "yemek", "ebeveyn", "yatak", "cocuk", "misafir", "calisma", "mutfak"];
 const f2 = (v: number) => v.toFixed(2).replace(".", ",");
@@ -40,7 +45,7 @@ export function projectAudit(program: Program, L: BuildingLayout, extraRequireme
   try {
     const z = zoningCheck(program, L);
     for (const c of z.checks) {
-      if (c.ok === false) add({ severity: "hata", category: "İmar", text: `${c.label}: ${c.value} (sınır ${c.limit})` });
+      if (c.ok === false) add({ severity: "hata", category: "İmar", rule: "imar", ref: c.label.includes("md. 41") ? "PAİY md. 41" : "İmar durumu / PAİY", text: `${c.label}: ${c.value} (sınır ${c.limit})` });
       else if (c.ok) passed++;
     }
   } catch { /* arsa bilgisi eksik */ }
@@ -62,20 +67,35 @@ export function projectAudit(program: Program, L: BuildingLayout, extraRequireme
     else passed++;
   }
 
-  // Merdiven: rıht ≤ 18 cm, 2r + b = 60–65 cm, kol genişliği (konutta 1,00 m; ortak merdivende 1,20 m)
+  // Merdiven (PAİY md. 31): ortak merdivende kol ve sahanlık ≥ 1,20 m, bağımsız bölüm içinde ≥ 1,00 m;
+  // rıht asansörsüz binada ≤ 16 cm, asansörlüde ≤ 18 cm; basamak 2a + b = 60–64 cm ve ≥ 27 cm
   if (L.stair) {
     const s = L.stairInfo ?? legacyStairInfo(L.stair, L.H);
-    const fl = L.floors[0];
+    const fl = L.floors.find((f) => f.level >= 0) ?? L.floors[0];
     const at = { x: L.stair.x + L.stair.w / 2, y: L.stair.y + L.stair.h / 2, r: Math.max(L.stair.w, L.stair.h) / 2 };
     const step = 2 * s.riser + s.tread;
-    const minW = L.apartment ? 1.2 : 1.0;
-    if (s.riser > 0.18 + 1e-3) add({ severity: "hata", category: "Merdiven", text: `Rıht ${Math.round(s.riser * 100)} cm; en çok 18 cm olmalı.`, level: fl.level, floor: fl.name, at });
+    const common = !!L.apartment;
+    const minW = common ? 1.2 : 1.0;
+    const ref = "PAİY md. 31";
+    const m = { category: "Merdiven" as const, level: fl.level, floor: fl.name, at, ref };
+    const maxRiser = common && !L.elevator ? 0.16 : 0.18;
+    if (s.riser > maxRiser + 1e-3) add({ ...m, severity: "hata", rule: "merdiven-riht", text: `Rıht ${f2(s.riser * 100)} cm; ${common && !L.elevator ? "asansörsüz binada" : ""} en çok ${Math.round(maxRiser * 100)} cm olmalı.`.replace(";  en", "; en") });
     else passed++;
-    if (step < 0.6 - 1e-3 || step > 0.65 + 1e-3) add({ severity: "uyari", category: "Merdiven", text: `Adım ölçüsü 2r + b = ${Math.round(step * 100)} cm; 60–65 cm arası rahattır.`, level: fl.level, floor: fl.name, at });
+    if (!common && !L.elevator && s.riser > 0.16 + 1e-3) add({ ...m, severity: "oneri", rule: "merdiven-riht", text: `Rıht ${f2(s.riser * 100)} cm. PAİY asansörsüz binalarda 16 cm'yi esas alır; bağımsız bölüm içi merdivende belediyenin yorumunu doğrulayın.` });
+    if (s.tread < 0.27 - 1e-3) add({ ...m, severity: "hata", rule: "merdiven-basamak", text: `Basamak genişliği ${f2(s.tread * 100)} cm; en az 27 cm olmalı.` });
     else passed++;
-    if (s.flightW < minW - 1e-3) add({ severity: "hata", category: "Merdiven", text: `Merdiven kol genişliği ${f2(s.flightW)} m; ${L.apartment ? "ortak merdivende" : "konutta"} en az ${f2(minW)} m.`, level: fl.level, floor: fl.name, at });
+    if (step < 0.6 - 1e-3 || step > 0.64 + 1e-3) add({ ...m, severity: "uyari", rule: "merdiven-adim", text: `Adım ölçüsü 2a + b = ${Math.round(step * 100)} cm; 60–64 cm arasında olmalı.` });
     else passed++;
+    if (s.flightW < minW - 1e-3) add({ ...m, severity: "hata", rule: "merdiven-kol", text: `Merdiven kol genişliği ${f2(s.flightW)} m; ${common ? "ortak merdivende" : "konut içinde"} en az ${f2(minW)} m.` });
+    else passed++;
+    if (common && s.landing < 1.2 - 1e-3) add({ ...m, severity: "hata", rule: "merdiven-sahanlik", text: `Sahanlık ${f2(s.landing)} m; ortak merdivende en az 1,20 m olmalı.` });
+    else if (common) passed++;
   }
+
+  // Yönetmelik: asansör, sığınak, otopark, yangın kaçışı, kat holü
+  const reg = regulationChecks(program, L);
+  for (const it of reg.items) add({ ...it, category: "Yönetmelik" });
+  passed += reg.passed.length;
 
   // Tesisat: tek katta kalan şaftlar, penceresiz ıslak hacim
   const mp = mepPlan(L);
@@ -107,8 +127,30 @@ export function projectAudit(program: Program, L: BuildingLayout, extraRequireme
     add({ severity: r.status === "karsilanmadi" ? "uyari" : "oneri", category: "Müşteri isteği", text: `${r.text}${r.how ? ` (${r.how})` : ""}` });
   }
 
+  // Apartmanda aynı tip dairelerde tekrarlanan madde tek satırda toplanır: "D1–D18 (18 daire) · Mutfak: ..."
+  const grouped: AuditItem[] = [];
+  const byKey = new Map<string, { first: AuditItem; units: string[] }>();
+  for (const it of items) {
+    const m = /^(D\d+) · (.*)$/.exec(it.text);
+    if (!m) { grouped.push(it); continue; }
+    const key = `${it.severity}|${it.category}|${m[2]}`;
+    const g = byKey.get(key);
+    if (g) { g.units.push(m[1]); continue; }
+    const first = { ...it };
+    byKey.set(key, { first, units: [m[1]] });
+    grouped.push(first);
+  }
+  for (const { first, units } of byKey.values()) {
+    if (units.length < 2) continue;
+    const rest = first.text.replace(/^D\d+ · /, "");
+    const span = units.length > 3 ? `${units[0]}–${units[units.length - 1]}` : units.join(", ");
+    first.text = `${span} (${units.length} daire) · ${rest}`;
+  }
+  items.length = 0;
+  items.push(...grouped);
+
   const errors = items.filter((i) => i.severity === "hata").length;
   const warnings = items.filter((i) => i.severity === "uyari").length;
   const tips = items.length - errors - warnings;
-  return { items, open: errors + warnings, errors, warnings, tips, passed };
+  return { items, open: errors + warnings, errors, warnings, tips, passed, facts: reg.facts };
 }

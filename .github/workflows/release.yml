@@ -68,6 +68,10 @@ jobs:
         run: npm run test:plan
       - name: Maliyet raporu, akıllı ev işaretleri, sürüm karşılaştırması
         run: npm run test:cost
+      - name: 20 gerçekçi görüşme notu baştan sona (plan, denetim, yönetmelik, DXF, 3D)
+        run: npm run test:notes
+      - name: Tadilat / kentsel dönüşüm karşılaştırması
+        run: npm run test:renovation
       - name: Web paketini derle ve Android'e aktar
         run: npm run android:sync
       # Depo sırlarında kendi imza anahtarınız yoksa, ilk derlemede bir anahtar üretilir ve

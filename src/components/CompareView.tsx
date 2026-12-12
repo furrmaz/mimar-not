@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Program } from "../shared/schema";
-import { DIFF_COLORS, compareVersions, type DiffKind } from "../geometry/compare";
+import { DIFF_COLORS, compareVersions, type DiffKind } from "../geometry/versiondiff";
 import { planSVG } from "../geometry/svg";
 
 const KIND_LABEL: Record<DiffKind, string> = { eklendi: "Eklendi", kaldirildi: "Kaldırıldı", degisti: "Değişti" };

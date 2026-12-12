@@ -16,7 +16,7 @@ export const platformName = () => (desktop ? "Masaüstü" : isNative() ? "Androi
 export const APP_VERSION: string = import.meta.env.VITE_APP_VERSION ?? "";
 
 const KEYS = "mimarnot.keys";
-export interface LocalKeys { claude?: string; hfId?: string; hfSecret?: string }
+export interface LocalKeys { claude?: string; hfId?: string; hfSecret?: string; groq?: string }
 export function loadKeys(): LocalKeys {
   try { return JSON.parse(localStorage.getItem(KEYS) ?? "{}"); } catch { return {}; }
 }

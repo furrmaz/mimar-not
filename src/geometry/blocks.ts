@@ -176,9 +176,50 @@ export function repairProgram(p: Program): string[] {
       if (src) { b.sameAs = src.name; w.push(`${b.name} için kat düzeni yoktu; ${src.name} ile aynı kabul edildi.`); }
       else w.push(`${b.name} için kat düzeni yok.`);
     }
+    const fit = fitBlockFootprint(p, b);
+    if (fit) w.push(fit);
     const empty = b.floors.filter((f) => !f.units.length && !f.rooms.length);
     if (empty.length) w.push(`${b.name}: ${empty.map((f) => f.name).join(", ")} boş geldi (daire ya da mekân yok).`);
     void i;
   });
+  // aynı tanımlı bloklar ve programın oturumu düzeltilen oturumu izlesin
+  for (const b of blocks) if (b.sameAs && !b.floors.length) { const src = blocks.find((x) => x !== b && norm(x.name) === norm(b.sameAs)); if (src) b.footprint = { ...src.footprint }; }
+  p.footprint = { ...blocks[0].footprint };
   return w;
+}
+
+const isSite = (r: Room) => /otopark|park yeri|havuz/i.test(r.name) && (r.zone === "dis" || r.type === "diger");
+/**
+ * Apartman bloğunun oturumu dairelere yetmiyorsa ya da daire bantları çok sığsa (< 7 m: odalar şerit olur) oturumu düzeltir.
+ * Yerleşim: daireler ön ve arka bantlara, merdiven–asansör çekirdeği aradaki bantta. Uyarı metni ya da null döner.
+ */
+export function fitBlockFootprint(p: Program, b: Block): string | null {
+  if (!b.floors.length || !b.floors.some((f) => f.units.length)) return null;
+  const floors = expandBlock(p, b);
+  if (!floors.length) return null;
+  const coreH = floors.length > 2 ? 3.0 : 2.6;
+  let need = 0, units = 0;
+  for (const f of floors) {
+    need = Math.max(need, f.rooms.filter((r) => !isOutdoor(r) && !isSite(r) && r.type !== "garaj").reduce((s, r) => s + r.area, 0));
+    units = Math.max(units, (f.units ?? []).length + (f.rooms.some((r) => !r.unit && !isOutdoor(r) && !isSite(r) && r.type !== "hol" && r.type !== "koridor" && r.type !== "garaj") && f.units?.length ? 1 : 0));
+  }
+  if (need <= 0) return null;
+  const bands = units >= 2 ? 2 : 1;
+  const { width: W0, depth: D0 } = b.footprint;
+  const bandDepth = (D0 - coreH) / bands;
+  const cap = W0 * (D0 - coreH);
+  const needGross = need * 1.12; // iç duvar ve daire içi kayıp payı
+  if (bandDepth >= 7 && cap >= needGross * 0.97) return null;
+  const avg = need / Math.max(1, units);
+  // bant derinliği: daire büyüdükçe 7,5 → 9,5 m; arsa derinliği (çekmeler düşülünce) izin verdiği kadar
+  const z = p.zoning;
+  const maxD = (p.site?.depth ?? 0) - (z?.frontSetback ?? 5) - (z?.rearSetback ?? 3);
+  let dB = Math.min(9.5, Math.max(7.5, Math.sqrt(avg) * 0.95));
+  if (maxD > 0 && bands * dB + coreH > maxD) dB = Math.max(7, (maxD - coreH) / bands);
+  const D = bandDepth >= 7 ? D0 : Math.round((bands * dB + coreH) * 10) / 10;
+  const W = Math.round(Math.max(9, needGross / (D - coreH)) * 10) / 10;
+  if (Math.abs(W - W0) < 0.3 && Math.abs(D - D0) < 0.3) return null;
+  b.footprint = { width: W, depth: D };
+  const why = bandDepth < 7 ? `daireler ${bandDepth.toFixed(1).replace(".", ",")} m derinliğe sıkışıyordu` : `kat alanı dairelerin toplamına (${Math.round(need)} m² net) yetmiyordu`;
+  return `${b.name} oturumu ${W0} × ${D0} m iken ${why}; ${W} × ${D} m olarak düzeltildi. İmar sınırlarını Denetim sekmesinden kontrol edin.`;
 }
