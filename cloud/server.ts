@@ -17,6 +17,7 @@ import { openSettings } from "./settings";
 import { mountOffice } from "./office";
 import { mountShare } from "./share";
 import { openPlaces, SECTORS, ILLER, PlacesError } from "./places";
+import { mountBilling, type Billing } from "./billing";
 
 export interface CloudOptions {
   db: DB;
@@ -35,6 +36,8 @@ export interface CloudOptions {
   higgsfieldApi?: string;
   /** Test için Google Places adresi */
   placesApi?: string;
+  /** Test için iyzico adresi */
+  iyzicoApi?: string;
   /** Ofis dosyalarının klasörü (varsayılan: geçici klasör; üretimde DATA_DIR/office-files) */
   filesDir?: string;
 }
@@ -140,6 +143,7 @@ export function createCloudApp(o: CloudOptions) {
 
   const getUser = (id: number) => db.prepare("SELECT * FROM users WHERE id=?").get(id) as UserRow | undefined;
   const ref = (u: UserRow) => `MN-${String(u.id).padStart(4, "0")}`;
+  let billing: Billing | null = null;
   const me = (u: UserRow) => {
     const e = entitlement(db, u, plans());
     return {
@@ -147,6 +151,7 @@ export function createCloudApp(o: CloudOptions) {
       status: e.status, plan: e.plan ? { id: e.plan.id, label: e.plan.label } : null,
       until: e.until, periodEnd: e.periodEnd, limits: e.limits, used: e.used,
       ...(e.status === "frozen" ? { frozenAt: e.frozenAt, frozenLeft: e.frozenLeft } : {}),
+      ...(billing ? { billing: billing.view(u) } : {}),
     };
   };
 
@@ -428,7 +433,8 @@ export function createCloudApp(o: CloudOptions) {
   // ---------- ayarlar (API anahtarları, ödeme bilgileri, deneme, planlar) ----------
   const settingsView = () => {
     const c = conf();
-    return { items: settings.view(), plans: plans(), trial: loadTrial(), model: c.model, hasClaude: Boolean(c.anthropicKey), hasHiggsfield: Boolean(c.higgsfield), hasPlaces: Boolean(settings.get("GOOGLE_PLACES_API_KEY")), renderAlert, adminUser: adminCreds()?.user ?? "", tokenLogin: Boolean(adminToken()) };
+    return { items: settings.view(), plans: plans(), trial: loadTrial(), model: c.model, hasClaude: Boolean(c.anthropicKey), hasHiggsfield: Boolean(c.higgsfield), hasPlaces: Boolean(settings.get("GOOGLE_PLACES_API_KEY")), renderAlert, adminUser: adminCreds()?.user ?? "", tokenLogin: Boolean(adminToken()),
+      card: billing ? { enabled: billing.enabled(), alert: billing.alert(), planRefs: billing.planRefs() } : null };
   };
   app.get("/api/admin/settings", admin, (_req, res) => { res.json(settingsView()); });
   app.post("/api/admin/settings", admin, (req, res) => {
@@ -443,6 +449,11 @@ export function createCloudApp(o: CloudOptions) {
       if (it.secret && !t) continue; // gizli alan boş bırakıldı: değişmez
       patch[k] = t;
     }
+    for (const k of ["IYZICO_SANDBOX", "IYZICO_ENABLED"]) {
+      const v = patch[k];
+      if (typeof v === "string" && v && v !== "0" && v !== "1") { res.status(400).json({ error: "Açık/kapalı değeri 0 ya da 1 olmalı." }); return; }
+    }
+    if (typeof patch.PUBLIC_URL === "string" && patch.PUBLIC_URL && !/^https:\/\/[^\s/]+$/.test(patch.PUBLIC_URL.replace(/\/+$/, ""))) { res.status(400).json({ error: "Site adresi https://alanadi biçiminde olmalı." }); return; }
     for (const k of ["TRIAL_DAYS", "TRIAL_GENERATE", "TRIAL_RENDER"]) {
       const v = patch[k];
       if (typeof v === "string" && v && !(Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 1000)) { res.status(400).json({ error: "Deneme değerleri 0-1000 arası tam sayı olmalı." }); return; }
@@ -476,6 +487,9 @@ export function createCloudApp(o: CloudOptions) {
         await testHiggsfield(keys, f, o.higgsfieldApi);
         if (!id) renderAlert = null;
         res.json({ ok: true, message: "Higgsfield anahtarı çalışıyor." });
+      } else if (b.kind === "iyzico") {
+        const msg = await billing!.test({ apiKey: String(b.apiKey ?? "").trim() || undefined, secretKey: String(b.secretKey ?? "").trim() || undefined, sandbox: b.sandbox == null ? undefined : String(b.sandbox) === "1" });
+        res.json({ ok: true, message: msg });
       } else if (b.kind === "places") {
         await places.test(String(b.key ?? "").trim() || settings.get("GOOGLE_PLACES_API_KEY"));
         res.json({ ok: true, message: "Google Places anahtarı çalışıyor." });
@@ -525,6 +539,7 @@ export function createCloudApp(o: CloudOptions) {
       monthFailures: n("SELECT COUNT(*) AS n FROM usage WHERE ok=0 AND at>=?", ms),
       avgGenerateCostUsd: n("SELECT COALESCE(AVG(cost_usd),0) AS n FROM usage WHERE kind='generate' AND ok=1 AND at>=?", now - 30 * DAY),
       runningJobs: [...jobs.values()].filter((j) => j.status === "running").length,
+      ...(billing ? billing.stats() : {}),
       plans: plans(),
     });
   });
@@ -557,6 +572,9 @@ export function createCloudApp(o: CloudOptions) {
     }
     db.prepare("UPDATE users SET frozen_at=NULL, frozen_note='' WHERE id=?").run(u.id);
   };
+
+  // ---------- kartla otomatik abonelik ----------
+  billing = mountBilling(app, { db, auth, admin, settings, plans, getUser, unfreeze, fetch: o.renderFetch, iyzicoApi: o.iyzicoApi });
 
   /** Havale/EFT geldikten sonra aboneliği aç ya da uzat */
   app.post("/api/admin/users/:id/activate", admin, (req, res) => {
