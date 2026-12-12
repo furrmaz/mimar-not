@@ -692,7 +692,7 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
             </select>
           </label>
         )}
-        {mode === "duzen" && !panel && <button className="btn ghost small" onClick={() => setPanel(true)}>Denetim ve aydınlatma</button>}
+        {mode === "duzen" && !panel && <button className="btn ghost small" onClick={() => setPanel(true)}>Denetim · aydınlatma · akıllı ev</button>}
         {mode === "duzen" && (
           <>
             <label>Ekle
@@ -796,7 +796,7 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
         <div ref={host} className="three-host" />
         {mode === "dis" && summary && <ModelSummary layout={layout} program={program} audit={audit} showCost={!viewer} onClose={() => setSummary(false)} />}
         {inXr && <div className="xr-note">Gözlükte: sol çubuk yürü · sağ çubuk dön · A / X alt kat · B / Y üst kat</div>}
-        {mode === "duzen" && panel && <InteriorPanel floor={floor} items={items} onPick={(id) => id && setSel(id)} onClose={() => setPanel(false)} />}
+        {mode === "duzen" && panel && <InteriorPanel floor={floor} items={items} layout={layout} projectName={program.projectName} onPick={(id) => id && setSel(id)} onClose={() => setPanel(false)} />}
       </div>
       <div className="hint">
         {exploded && mode === "dis" ? "Ayrık görünüm: katlar havada ayrıldı · Katmanlar menüsünden taşıyıcı, tesisat, duvar, mobilyayı aç / kapat"
