@@ -91,9 +91,13 @@ export function entitlement(db: DB, u: UserRow, plans: Plan[], now = Date.now())
   } else if (plan && u.plan_until && u.plan_until > now) {
     status = "active";
     const start = u.plan_start ?? now;
-    const n = Math.max(0, Math.floor((now - start) / PERIOD));
+    let n = Math.max(0, Math.floor((now - start) / PERIOD));
+    // Son dönemden artan kısa parça (31 günlük ay, kartla ödemedeki ek süre) ayrı dönem sayılmaz, son döneme katılır
+    const full = Math.floor((u.plan_until - start) / PERIOD);
+    const tail = u.plan_until - start - full * PERIOD;
+    if (full >= 1 && tail > 0 && tail < 7 * DAY && n >= full) n = full - 1;
     periodStart = start + n * PERIOD;
-    periodEnd = Math.min(periodStart + PERIOD, u.plan_until);
+    periodEnd = n === full - 1 && tail < 7 * DAY ? u.plan_until : Math.min(periodStart + PERIOD, u.plan_until);
     until = u.plan_until;
     limits = { generate: plan.generate, render: plan.render };
   } else if (u.trial_until > now && !u.plan_until) {

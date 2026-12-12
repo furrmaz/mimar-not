@@ -19,6 +19,18 @@ export const SETTINGS: SettingDef[] = [
   { key: "STT_MONTHLY_MIN" }, { key: "STT_TRIAL_MIN" },
   // Pazarlama: müşteri bulma (yalnız yönetim paneli)
   { key: "GOOGLE_PLACES_API_KEY", secret: true },
+  // Kartla otomatik abonelik (iyzico Abonelik)
+  { key: "IYZICO_API_KEY" },
+  { key: "IYZICO_SECRET_KEY", secret: true },
+  { key: "IYZICO_MERCHANT_ID" },
+  // "1": iyzico deneme ortamı (sandbox-api.iyzipay.com)
+  { key: "IYZICO_SANDBOX" },
+  // "0": kartla ödeme kapalı (anahtarlar dursa da abonelere yalnız havale gösterilir)
+  { key: "IYZICO_ENABLED" },
+  // Planhane planı → iyzico ödeme planı eşlemesi (otomatik yazılır)
+  { key: "IYZICO_PLAN_REFS" },
+  // Ödeme dönüş adresi için sitenin adresi (boşsa isteğin geldiği adres)
+  { key: "PUBLIC_URL" },
   { key: "PAY_BANK" }, { key: "PAY_HOLDER" }, { key: "PAY_IBAN" },
   { key: "CONTACT_EMAIL" }, { key: "CONTACT_WHATSAPP" },
   { key: "COMPANY_NAME" }, { key: "COMPANY_ADDRESS" },
@@ -31,7 +43,7 @@ export const SETTINGS: SettingDef[] = [
   { key: "ADMIN_TOKEN_OFF" },
 ];
 const KNOWN = new Set(SETTINGS.map((s) => s.key));
-const HIDDEN = new Set(["ADMIN_USER", "ADMIN_PASSWORD_HASH", "ADMIN_TOKEN_OFF"]);
+const HIDDEN = new Set(["ADMIN_USER", "ADMIN_PASSWORD_HASH", "ADMIN_TOKEN_OFF", "IYZICO_PLAN_REFS"]);
 
 export const mask = (v: string) => (!v ? "" : v.length <= 10 ? "•".repeat(v.length) : `${v.slice(0, 6)}…${v.slice(-4)}`);
 
