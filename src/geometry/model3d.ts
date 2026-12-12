@@ -7,7 +7,8 @@ import { furnishFloor } from "./furniture";
 import { applyInteriorPalette, furnitureMesh, lightMesh } from "./furniture3d";
 import { interiorStyle, lightingPlan, type InteriorPalette } from "./interior";
 import { DEFAULT_MATERIALS, normalizeFacade, type Facade, type Materials } from "../shared/schema";
-import { texturedMaterial, worldUV } from "./materials3d";
+import { macroVariation, textureSet, texturedMaterial, worldUV } from "./materials3d";
+import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { legacyStairInfo, stairGeom } from "./stair";
 import { floorRects, openingFacing, slabCells, unionCells } from "./massing";
 import type { Rect } from "./layout";
@@ -93,13 +94,33 @@ let fac: Facade = normalizeFacade(undefined);
 /** İç mekân paleti (iç duvar boyası, parke ve seramik tonu) */
 let pal: InteriorPalette = interiorStyle(null).palette;
 
-const REAL_GLASS = new THREE.MeshPhysicalMaterial({ color: 0x5f7684, roughness: 0.03, metalness: 0.0, transparent: true, opacity: 0.55, envMapIntensity: 2.2, clearcoat: 1 });
-/** Gece görünümü: pencereler içeriden yanan sıcak ışıkla parlar (0 = kapalı). */
+const REAL_GLASS = new THREE.MeshPhysicalMaterial({ color: 0x8fa6b0, roughness: 0.03, metalness: 0.0, transparent: true, opacity: 0.22, clearcoat: 1, depthWrite: false });
+/** Pencere camı: koyu, gökyüzünü yansıtan çift cam. Gece için üç tür (parlak yanan, loş, sönük) — her pencere birine düşer. */
+const WINDOW_GLASS = [0, 1, 2].map(() => new THREE.MeshPhysicalMaterial({ color: 0x23323c, roughness: 0.02, metalness: 0.15, transparent: true, opacity: 0.78, ior: 1.52, specularIntensity: 1, envMapIntensity: 1 }));
+const GLOW = [{ c: 0xffb662, k: 1 }, { c: 0xffd29a, k: 0.55 }, { c: 0x000000, k: 0 }];
+/** Gece görünümü: pencereler içeriden yanan sıcak ışıkla parlar (0 = kapalı). Bahçe lambaları da yanar. */
 export function setGlassGlow(v: number) {
-  REAL_GLASS.emissive.set(v > 0 ? 0xffb35c : 0x000000);
-  REAL_GLASS.emissiveIntensity = v;
-  REAL_GLASS.opacity = v > 0 ? 0.85 : 0.55;
+  REAL_GLASS.emissive.set(0x000000);
+  WINDOW_GLASS.forEach((m, i) => {
+    const on = v > 0 && GLOW[i].k > 0;
+    m.emissive.set(on ? GLOW[i].c : 0x000000);
+    m.emissiveIntensity = v * GLOW[i].k;
+    m.opacity = on ? 0.92 : 0.78;
+    m.metalness = on ? 0 : 0.15;
+  });
+  LAMP.emissiveIntensity = v > 0.9 ? 6 : v > 0 ? 1.2 : 0;
 }
+/** İçeriden bakarken cam saydam (dışarısı görünsün), dışarıdan koyu ve yansıtıcı */
+export function setGlassInside(inside: boolean) {
+  for (const m of WINDOW_GLASS) if (!m.emissiveIntensity) { m.opacity = inside ? 0.22 : 0.78; m.metalness = inside ? 0 : 0.15; }
+}
+/** Cam yansıması için gökyüzü haritası (sahnenin genel çevre ışığından bağımsız, daha güçlü) */
+export function setGlassEnv(tex: THREE.Texture | null, intensity: number) {
+  for (const m of [...WINDOW_GLASS, REAL_GLASS]) { m.envMap = tex; m.envMapIntensity = intensity; m.needsUpdate = true; }
+}
+/** Bahçe lambalarının başlığı */
+const LAMP = new THREE.MeshStandardMaterial({ color: 0xfff1d6, emissive: 0xffc77a, emissiveIntensity: 0, roughness: 0.4 });
+const windowGlass = (key: number) => WINDOW_GLASS[[0, 0, 1, 0, 2, 1, 0, 2][Math.abs(Math.round(key * 7.31)) % 8]];
 const REAL_FRAME = new THREE.MeshStandardMaterial({ color: 0x2e3033, roughness: 0.45, metalness: 0.5 });
 const REAL_SLAB = new THREE.MeshStandardMaterial({ color: 0xd8d4cc, roughness: 0.85 });
 
@@ -333,7 +354,7 @@ export function buildModel(L: BuildingLayout, opts: ModelOptions, site?: { width
       }
       pg.computeVertexNormals();
     }
-    if (opts.realistic) worldUV(pg, new THREE.Vector3(), 3);
+    if (opts.realistic) worldUV(pg, new THREE.Vector3(), 6);
     const g = new THREE.Mesh(pg, mats.ground);
     g.rotation.x = -Math.PI / 2;
     g.position.set(site.width / 2 - site.offsetX, siteLevels(L).lot, site.depth / 2 - site.offsetY);
@@ -682,11 +703,22 @@ function addOpening(grp: THREE.Group, L: BuildingLayout, f: FloorLayout, o: Open
   if (o.sill >= wallH) return;
   const h = head - o.sill;
   if (o.kind === "window" || o.kind === "balconyDoor") {
-    grp.add(place(o.width, h, 0.03, mats.glass, z0 + o.sill + h / 2));
-    // çerçeve
-    grp.add(place(o.width, 0.05, t * 0.6, mats.frame, z0 + o.sill + 0.025));
-    grp.add(place(o.width, 0.05, t * 0.6, mats.frame, z0 + head - 0.025));
+    const real = mats.glass === REAL_GLASS;
+    // dış pencerede cam, duvarın dış yüzüne yakın (derin pencere boşluğu gölgesi görünür)
+    const inset = o.exterior && real ? -Math.sign(o.orient === "h" ? (o.line < L.D / 2 ? 1 : -1) : o.line < L.W / 2 ? 1 : -1) * t * 0.18 : 0;
+    grp.add(place(o.width, h, 0.03, o.exterior && real ? windowGlass(o.center * 3.1 + o.line * 1.7 + f.level * 5) : mats.glass, z0 + o.sill + h / 2, inset));
+    // çerçeve (alt, üst, yanlar ve kanat ayrımı)
+    const fw = real ? 0.06 : 0.05;
+    grp.add(place(o.width, fw, t * 0.6, mats.frame, z0 + o.sill + fw / 2));
+    grp.add(place(o.width, fw, t * 0.6, mats.frame, z0 + head - fw / 2));
+    if (real) for (const s of [-1, 1]) grp.add(o.orient === "h" ? box(fw, h, t * 0.6, mats.frame, o.center + s * (o.width / 2 - fw / 2), z0 + o.sill + h / 2, o.line) : box(t * 0.6, h, fw, mats.frame, o.line, z0 + o.sill + h / 2, o.center + s * (o.width / 2 - fw / 2)));
     if (o.width > 1.2) grp.add(place(0.05, h, t * 0.6, mats.frame, z0 + o.sill + h / 2));
+    if (real && o.width > 2.6) for (const s of [-1, 1]) grp.add(place(0.05, h, t * 0.6, mats.frame, z0 + o.sill + h / 2).translateX(o.orient === "h" ? s * o.width / 4 : 0).translateZ(o.orient === "v" ? s * o.width / 4 : 0));
+    // dış denizlik: duvardan 4 cm taşan taş / metal
+    if (real && o.exterior && o.kind === "window" && o.sill > 0.2) {
+      const out = o.orient === "h" ? (o.line < L.D / 2 ? -1 : 1) : o.line < L.W / 2 ? -1 : 1;
+      grp.add(place(o.width + 0.08, 0.04, 0.14, mats.slab, z0 + o.sill - 0.02, out * (t / 2 - 0.03)));
+    }
     // alçak denizlikli / yere kadar pencere düşme yüksekliğindeyse önünde 1.10 m cam korkuluk (Fransız balkon)
     if (o.kind === "window" && o.exterior && o.sill < RAIL_H - 0.2 && z0 - outsideGround(L) > DROP) {
       const out = o.orient === "h" ? (o.line < L.D / 2 ? -1 : 1) : o.line < L.W / 2 ? -1 : 1;
@@ -916,7 +948,8 @@ function landscape(L: BuildingLayout, site: { width: number; depth: number; offs
   const sx0 = -site.offsetX, sz0 = -site.offsetY, sx1 = sx0 + site.width, sz1 = sz0 + site.depth;
   const lv = siteLevels(L);
   // çevre zemin (arsadan biraz koyu); çukur arsada arsanın üstü açık kalır
-  const outerMat = new THREE.MeshStandardMaterial({ map: (mats.ground as THREE.MeshStandardMaterial).map, color: 0xb9c6a8, roughness: 1 });
+  const gm = mats.ground as THREE.MeshStandardMaterial;
+  const outerMat = macroVariation(new THREE.MeshStandardMaterial({ map: gm.map, bumpMap: gm.bumpMap, bumpScale: gm.bumpScale, color: 0xc4cfb0, roughness: 1 }), 0.4);
   // yol altı arsada: sokak ve ön bahçe hizasında komşular yol kotunda, bina gerisinde arsa kotuna şevle iner
   const zw = Math.min(sz1, Math.max(sz0 + 1, 0)), slopeLen = Math.min(5, Math.max(1.5, (lv.road - lv.lot) * 1.5));
   const outerRects: [number, number, number, number, number][] = lv.sunken
@@ -926,7 +959,7 @@ function landscape(L: BuildingLayout, site: { width: number; depth: number; offs
     : [[sx0 - 350, sz0 - 350, site.width + 700, site.depth + 700, -0.33]];
   for (const [x, z, w, d, y] of outerRects) {
     const outer = new THREE.PlaneGeometry(w, d);
-    worldUV(outer, new THREE.Vector3(), 3);
+    worldUV(outer, new THREE.Vector3(), 6);
     const om = new THREE.Mesh(outer, outerMat);
     om.rotation.x = -Math.PI / 2;
     om.position.set(x + w / 2, y, z + d / 2);
@@ -942,19 +975,28 @@ function landscape(L: BuildingLayout, site: { width: number; depth: number; offs
       geo.setAttribute("uv", new THREE.Float32BufferAttribute(new Array(12).fill(0), 2));
       geo.computeVertexNormals();
       worldUV(geo, new THREE.Vector3(), 3);
-      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: outerMat.map, color: 0xb9c6a8, roughness: 1, side: THREE.DoubleSide }));
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: outerMat.map, color: 0xc4cfb0, roughness: 1, side: THREE.DoubleSide }));
       m.name = "Şev";
       m.receiveShadow = true;
       g.add(m);
     }
   }
-  // sokak (asfalt) + kaldırım
-  const road = new THREE.Mesh(new THREE.PlaneGeometry(site.width + 700, 9), new THREE.MeshStandardMaterial({ color: 0x45474a, roughness: 0.95 }));
+  // sokak (asfalt, şerit çizgisi) + bordür + kaldırım
+  const roadW = site.width + 700, roadZ = sz0 - 6.5;
+  const roadGeo = new THREE.PlaneGeometry(roadW, 9);
+  worldUV(roadGeo, new THREE.Vector3(), 4);
+  const road = new THREE.Mesh(roadGeo, texturedMaterial("asphalt"));
   road.rotation.x = -Math.PI / 2;
-  road.position.set((sx0 + sx1) / 2, -0.31, sz0 - 6.5);
+  road.position.set((sx0 + sx1) / 2, -0.31, roadZ);
   road.receiveShadow = true;
   g.add(road);
-  const walk = box(site.width + 700, 0.15, 2, texturedMaterial("paving"), (sx0 + sx1) / 2, -0.25, sz0 - 1);
+  const lineM = new THREE.MeshStandardMaterial({ color: 0xe9e6dc, roughness: 0.7 });
+  const dash = new THREE.InstancedMesh(new THREE.PlaneGeometry(3, 0.14).rotateX(-Math.PI / 2), lineM, 90);
+  for (let i = 0; i < 90; i++) dash.setMatrixAt(i, new THREE.Matrix4().makeTranslation((sx0 + sx1) / 2 + (i - 45) * 6, -0.305, roadZ));
+  dash.receiveShadow = true;
+  g.add(dash);
+  g.add(box(roadW, 0.17, 0.18, REAL_SLAB, (sx0 + sx1) / 2, -0.25, sz0 - 2.05, "Bordür"));
+  const walk = box(roadW, 0.15, 2, texturedMaterial("paving"), (sx0 + sx1) / 2, -0.25, sz0 - 1);
   g.add(walk);
   // yürüme yolu: sokaktan girişe
   const ex = entranceX ?? L.W - 1;
@@ -965,48 +1007,192 @@ function landscape(L: BuildingLayout, site: { width: number; depth: number; offs
     const wallMat = mats.wallStone;
     g.add(box(Math.max(0, ex - 1.2 - sx0), 0.6, 0.25, wallMat, (sx0 + ex - 1.2) / 2, 0, sz0 + 0.12));
     g.add(box(Math.max(0, sx1 - ex - 1.2), 0.6, 0.25, wallMat, (ex + 1.2 + sx1) / 2, 0, sz0 + 0.12));
+    // yürüme yolu boyunca bahçe lambaları (gece yanar)
+    for (let z = sz0 + 1.2; z < -1; z += 3.2) g.add(gardenLamp(ex + 1.15, -0.3, z));
+  }
+  // giriş kapısının iki yanında aplik
+  const entOp = L.floors.find((f) => f.z >= 0)?.openings.find((o) => o.kind === "entrance" && o.width < 2);
+  if (entOp && entOp.orient === "h" && entOp.line < 0.01) {
+    const gz = L.floors.find((f) => f.z >= 0)!.z;
+    for (const s of [-1, 1]) g.add(box(0.12, 0.28, 0.1, LAMP, entOp.center + s * (entOp.width / 2 + 0.35), gz + 2.1, -L.extWall / 2 - 0.06, "Aplik"));
+  }
+  // arsa sınırı boyunca çit (yan ve arka): budanmış şimşir / defne
+  const hedgeM = foliageMat(0x46612c);
+  const hedgeAt = (x: number, z: number, w: number, d: number) => {
+    const h = 1.5, gy = groundAt(L, site, x, z) + 0.3;
+    const geo = new THREE.BoxGeometry(w, h, d, Math.max(1, Math.round(w * 2)), 3, Math.max(1, Math.round(d * 2)));
+    lumpy(geo, 0.06, Math.round(x * 13 + z * 7));
+    const m = new THREE.Mesh(geo, hedgeM);
+    m.position.set(x, gy - 0.3 + h / 2, z);
+    m.castShadow = m.receiveShadow = true;
+    m.name = "Çit";
+    g.add(m);
+  };
+  if (!lv.sunken) {
+    hedgeAt(sx0 + 0.35, (sz0 + sz1) / 2 + 0.6, 0.7, site.depth - 1.6);
+    hedgeAt(sx1 - 0.35, (sz0 + sz1) / 2 + 0.6, 0.7, site.depth - 1.6);
+    hedgeAt((sx0 + sx1) / 2, sz1 - 0.35, site.width - 1.4, 0.7);
   }
   // ağaçlar
   const r = (() => { let s = Math.round(site.width * 131 + site.depth * 17) || 7; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; })();
-  const trunkM = new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 0.9 });
-  const leaves = [0x5e7f3c, 0x6b8f45, 0x4f7034, 0x7a9a4e].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, flatShading: true }));
   const n = Math.min(22, Math.max(5, Math.round((site.width * site.depth) / 70)));
   let placed = 0;
   for (let tries = 0; tries < 400 && placed < n; tries++) {
-    const x = sx0 + 1.5 + r() * (site.width - 3);
+    const x = sx0 + 1.8 + r() * (site.width - 3.6);
     const z = sz0 + 2 + r() * (site.depth - 3.5);
     if (x > -3 && x < L.W + 3 && z > -3 && z < L.D + 5) continue; // binadan ve terastan uzak
     if (avoid.some((a) => x > a.x - 3 && x < a.x + a.w + 3 && z > a.y - 3.5 && z < a.y + a.d + 3.5)) continue;
     if (Math.abs(x - ex) < 2.2 && z < 0) continue; // yürüme yolu / köprü
     if (lv.sunken && (x < sx0 + 1.2 || x > sx1 - 1.2 || z < sz0 + 1.5 || z > sz1 - 1.2)) continue; // istinat duvarına yapışmasın
-    const h = 3 + r() * 4;
-    const tree = new THREE.Group();
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, h * 0.45, 7), trunkM);
-    trunk.position.y = h * 0.225 - 0.3;
-    trunk.castShadow = true;
-    tree.add(trunk);
-    const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(h * 0.32, 1), leaves[Math.floor(r() * leaves.length)]);
-    crown.position.y = h * 0.62 - 0.3;
-    crown.scale.set(1, 0.85 + r() * 0.3, 1);
-    crown.castShadow = true;
-    crown.receiveShadow = true;
-    tree.add(crown);
-    tree.position.set(x, groundAt(L, site, x, z) + 0.3, z);
-    tree.name = "Ağaç";
+    // arka ve yan sınırda selvi, bahçe içinde yayvan yapraklı ağaç
+    const edge = x < sx0 + 3 || x > sx1 - 3 || z > sz1 - 3;
+    const tree = edge && r() < 0.6 ? cypress(4.5 + r() * 3, r) : leafyTree(3.2 + r() * 3.8, r);
+    tree.position.set(x, groundAt(L, site, x, z), z);
+    tree.rotation.y = r() * Math.PI * 2;
     g.add(tree);
     placed++;
   }
-  // bina önüne çalılar
-  const shrubM = new THREE.MeshStandardMaterial({ color: 0x5c7a3a, roughness: 0.9, flatShading: true });
+  // bina önüne çalılar + çiçek
+  const flowerM = [0xd9486b, 0xf2f0e6, 0xe6b93a, 0x9b6fd1].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }));
   for (let x = 0.8; x < L.W - 0.5; x += 1.6) {
     if (Math.abs(x - ex) < 1.6) continue;
-    const s = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45, 0), shrubM);
+    const s = new THREE.Mesh(lumpy(smooth(new THREE.IcosahedronGeometry(0.45, 2)), 0.06, Math.round(x * 31)), foliageMat(0x557a33));
     s.position.set(x, lv.grade + 0.25, -0.8);
     s.scale.set(1.2, 0.8, 1);
     s.castShadow = true;
+    s.receiveShadow = true;
+    s.name = "Çalı";
     g.add(s);
+    const fl = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.05, 0), flowerM[Math.floor(r() * flowerM.length)], 14);
+    for (let i = 0; i < 14; i++) fl.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x + 0.8 + (r() - 0.5) * 0.7, lv.grade + 0.1 + r() * 0.15, -0.8 + (r() - 0.5) * 0.6));
+    if (x + 0.8 < L.W - 0.3 && Math.abs(x + 0.8 - ex) > 1.2) g.add(fl);
   }
+  // ufukta ağaç sırası: zemin ile gökyüzünün birleştiği keskin çizgi yumuşasın (tek çizim çağrısı)
+  g.add(treeLine((sx0 + sx1) / 2, (sz0 + sz1) / 2, Math.max(site.width, site.depth) / 2 + 45, r));
   return g;
+}
+
+/** Yaprak malzemesi: köşe renkleriyle ton farkı, yumuşak gölgelenme */
+const foliageCache = new Map<number, THREE.MeshStandardMaterial>();
+function foliageMat(color: number) {
+  let m = foliageCache.get(color);
+  if (!m) {
+    const t = textureSet("foliage");
+    // doku açık tonlu: köşe rengi ve malzeme rengiyle çarpılır
+    m = new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(1.9), map: t.map, bumpMap: t.bump, bumpScale: 2, roughness: 0.9, vertexColors: true });
+    m.userData.tile = 1.2;
+    foliageCache.set(color, m);
+  }
+  return m;
+}
+/** Geometrinin köşelerini rastgele oynatır (yumru yaprak kütlesi) ve köşe renklerine aydınlık / koyu ton yazar. */
+function lumpy<T extends THREE.BufferGeometry>(geo: T, amt: number, seed: number): T {
+  let s = (seed >>> 0) || 9;
+  const r = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+  const pos = geo.getAttribute("position");
+  const key = (i: number) => `${pos.getX(i).toFixed(3)},${pos.getY(i).toFixed(3)},${pos.getZ(i).toFixed(3)}`;
+  const off = new Map<string, [number, number, number, number]>();
+  const col: number[] = [];
+  let ymin = Infinity, ymax = -Infinity;
+  for (let i = 0; i < pos.count; i++) { ymin = Math.min(ymin, pos.getY(i)); ymax = Math.max(ymax, pos.getY(i)); }
+  for (let i = 0; i < pos.count; i++) {
+    const k = key(i);
+    if (!off.has(k)) off.set(k, [(r() - 0.5) * amt * 2, (r() - 0.5) * amt * 2, (r() - 0.5) * amt * 2, 0.82 + r() * 0.3]);
+    const [dx, dy, dz, b] = off.get(k)!;
+    const t = (pos.getY(i) - ymin) / Math.max(1e-6, ymax - ymin);
+    const v = b * (0.72 + 0.4 * t); // altı koyu (kendi gölgesi), üstü güneşte açık
+    col.push(v, v * (1.02 + (b - 0.97) * 0.2), v * 0.92);
+    pos.setXYZ(i, pos.getX(i) + dx, pos.getY(i) + dy, pos.getZ(i) + dz);
+  }
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  if (!geo.getAttribute("uv")) geo.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(pos.count * 2), 2));
+  worldUV(geo, new THREE.Vector3(), 1.2);
+  return geo;
+}
+/** Yayvan yapraklı ağaç: dallanan gövde + birkaç yaprak kümesi (tek ağda birleşik) */
+function leafyTree(h: number, r: () => number) {
+  const t = new THREE.Group();
+  t.name = "Ağaç";
+  const bark = texturedMaterial("bark");
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.19, h * 0.55, 8), bark);
+  trunk.position.y = h * 0.275;
+  t.add(trunk);
+  for (let i = 0; i < 2; i++) {
+    const br = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.08, h * 0.3, 6), bark);
+    br.position.set((i ? 1 : -1) * h * 0.07, h * 0.58, 0);
+    br.rotation.z = (i ? -1 : 1) * 0.5;
+    t.add(br);
+  }
+  const tones = [0x587d34, 0x678c3d, 0x4c6e2b, 0x739545, 0x5d7a30];
+  const parts: THREE.BufferGeometry[] = [];
+  const R = h * 0.3;
+  const blobs = 5 + Math.floor(r() * 3);
+  for (let i = 0; i < blobs; i++) {
+    const a = (i / blobs) * Math.PI * 2 + r();
+    const rad = R * (0.55 + r() * 0.35);
+    const geo = new THREE.IcosahedronGeometry(rad, 2);
+    geo.translate(Math.cos(a) * R * 0.55, h * 0.66 + (r() - 0.3) * R * 0.7, Math.sin(a) * R * 0.55);
+    parts.push(geo);
+  }
+  const top = new THREE.IcosahedronGeometry(R * 0.75, 2);
+  top.translate(0, h * 0.82, 0);
+  parts.push(top);
+  const crown = new THREE.Mesh(lumpy(mergeGeos(parts), R * 0.12, Math.round(h * 1000)), foliageMat(tones[Math.floor(r() * tones.length)]));
+  t.add(crown);
+  t.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  return t;
+}
+/** Selvi / servi: ince uzun, Akdeniz bahçesinin sınır ağacı */
+function cypress(h: number, r: () => number) {
+  const t = new THREE.Group();
+  t.name = "Ağaç";
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 0.6, 6), texturedMaterial("bark"));
+  trunk.position.y = 0.3;
+  t.add(trunk);
+  const geo = new THREE.SphereGeometry(0.5, 10, 14);
+  geo.scale(0.55 + r() * 0.2, h / 1.0, 0.55 + r() * 0.2);
+  geo.translate(0, h / 2 + 0.3, 0);
+  const crown = new THREE.Mesh(lumpy(smooth(geo), 0.05, Math.round(h * 777)), foliageMat(0x3d5a27));
+  t.add(crown);
+  t.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  return t;
+}
+function mergeGeos(list: THREE.BufferGeometry[]) {
+  // yalnız konum: düzgün (yumuşak) normaller için köşeler birleştirilir
+  const clean = list.map((g) => { const o = new THREE.BufferGeometry(); o.setAttribute("position", g.getAttribute("position")); if (g.index) o.setIndex(g.index); return o; });
+  return mergeVertices(mergeGeometries(clean), 1e-4);
+}
+const smooth = (g: THREE.BufferGeometry) => mergeGeos([g]);
+/** Uzak ağaç sırası: arsanın çevresinde halka, tek InstancedMesh (gölge yok, ucuz) */
+function treeLine(cx: number, cz: number, radius: number, r: () => number) {
+  const geo = lumpy(smooth(new THREE.IcosahedronGeometry(1, 2)), 0.12, 77);
+  const m = new THREE.InstancedMesh(geo, foliageMat(0x4e6b36), 140);
+  const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
+  const col = new THREE.Color();
+  for (let i = 0; i < 140; i++) {
+    const a = (i / 140) * Math.PI * 2 + r() * 0.04;
+    const d = radius + 60 + r() * 50 + (i % 3) * 18;
+    const s = 3.5 + r() * 4;
+    p.set(cx + Math.cos(a) * d, s * 0.8 - 0.4, cz + Math.sin(a) * d);
+    sc.set(s * (0.9 + r() * 0.5), s * (0.9 + r() * 0.6), s * (0.9 + r() * 0.5));
+    mtx.compose(p, q, sc);
+    m.setMatrixAt(i, mtx);
+    m.setColorAt(i, col.setHSL(0.24 + r() * 0.05, 0.25 + r() * 0.15, 0.55 + r() * 0.25));
+  }
+  m.name = "Ufuk ağaçları";
+  m.frustumCulled = false;
+  return m;
+}
+/** Bahçe lambası (babalık): gece başlığı yanar */
+function gardenLamp(x: number, y: number, z: number) {
+  const gl = new THREE.Group();
+  gl.name = "Bahçe lambası";
+  gl.add(box(0.12, 0.7, 0.12, REAL_FRAME, 0, 0.35, 0));
+  gl.add(box(0.14, 0.12, 0.14, LAMP, 0, 0.62, 0));
+  gl.add(box(0.18, 0.03, 0.18, REAL_FRAME, 0, 0.7, 0));
+  gl.position.set(x, y, z);
+  return gl;
 }
 
 export { near };
