@@ -64,6 +64,8 @@ jobs:
         run: npm run test:site
       - name: Mimari denetim testi (bahçe çıkışı, korkuluk, şerit oda, merdiven)
         run: npm run test:villa
+      - name: Plan kalitesi (şerit oda, antre, yemek masası)
+        run: npm run test:plan
       - name: Web paketini derle ve Android'e aktar
         run: npm run android:sync
       # Depo sırlarında kendi imza anahtarınız yoksa, ilk derlemede bir anahtar üretilir ve
