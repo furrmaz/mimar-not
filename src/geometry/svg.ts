@@ -4,7 +4,7 @@ import { smartPlanSVG, type SmartMarker, type SmartPackage } from "./smarthome";
 import type { BuildingLayout, FloorLayout, Opening, Rect } from "./layout";
 import { ZONE_COLORS, commonStairs, near, siteLevels } from "./layout";
 import type { Program } from "../shared/schema";
-import { parkingStalls, sitePool, zoningCheck } from "./zoning";
+import { entranceWalk, parkingFit, sitePool, zoningCheck } from "./zoning";
 import type { OfficeInfo } from "../office";
 import { furnishFloor, furnitureSymbol, type Prim } from "./furniture";
 import { legacyStairInfo, stairGeom, type StairInfo } from "./stair";
@@ -812,15 +812,21 @@ export function sitePlanSVG(L: BuildingLayout, program: Program): string {
     p.push(`<rect x="${X(pool.x)}" y="${Y(pool.y + pool.h)}" width="${pool.w * sc}" height="${pool.h * sc}" rx="3" fill="#a9d6ea" stroke="#3d86a8" stroke-width="1.4"/>`);
     p.push(text(X(pool.x + pool.w / 2), Y(pool.y + pool.h / 2) + 4, `${pool.name} · ${f2(pool.w)}×${f2(pool.h)}`, 10, { fill: "#205a75", weight: 600 }));
   }
+  // girişe yaya yolu
+  const wk = entranceWalk(L, z);
+  if (wk) p.push(`<rect x="${X(wk.x)}" y="${Y(wk.y + wk.h)}" width="${wk.w * sc}" height="${wk.h * sc}" fill="#e4ddd0" stroke="${THIN}" stroke-width="0.6"/>`);
   // açık otopark
-  for (const st of parkingStalls(program, L, z)) {
+  const pk = parkingFit(program, L, z);
+  for (const st of pk.stalls) {
     p.push(`<rect x="${X(st.x)}" y="${Y(st.y + st.h)}" width="${st.w * sc}" height="${st.h * sc}" fill="#f1f1ef" stroke="${THIN}" stroke-width="1"/>`);
-    p.push(`<rect x="${X(st.x + 0.35)}" y="${Y(st.y + st.h - 0.6)}" width="${(st.w - 0.7) * sc}" height="${(st.h - 1.4) * sc}" rx="${0.4 * sc}" fill="none" stroke="#9a9aa0" stroke-width="0.8"/>`);
+    const [ix, iy] = st.w > st.h ? [0.7, 0.35] : [0.35, 0.7];
+    p.push(`<rect x="${X(st.x + ix)}" y="${Y(st.y + st.h - iy)}" width="${(st.w - 2 * ix) * sc}" height="${(st.h - 2 * iy) * sc}" rx="${0.4 * sc}" fill="none" stroke="#9a9aa0" stroke-width="0.8"/>`);
   }
   if (L.parking.length) {
-    const st = parkingStalls(program, L, z);
-    const cx = (st[0].x + st[st.length - 1].x + st[0].w) / 2;
-    p.push(text(X(cx), Y(st[0].y) + 12, `Otopark · ${st.length} araç`, 9, { fill: THIN }));
+    const st = pk.stalls;
+    const cx = st.length ? (Math.min(...st.map((q) => q.x)) + Math.max(...st.map((q) => q.x + q.w))) / 2 : sw / 2;
+    const cy = st.length ? Math.min(...st.map((q) => q.y)) : 0.3;
+    p.push(text(X(cx), Y(cy) + 12, `Otopark · ${st.length} araç${pk.unplaced ? ` · ${pk.unplaced} araç parsele sığmadı` : ""}`, 9, { fill: pk.unplaced ? "#b3261e" : THIN }));
   }
   if (!z.blocks) for (const f of L.floors) for (const o of f.outdoor) {
     p.push(`<rect x="${X(b.x + o.rect.x)}" y="${Y(b.y + o.rect.y + o.rect.h)}" width="${o.rect.w * sc}" height="${o.rect.h * sc}" fill="none" stroke="${THIN}" stroke-dasharray="4 2"/>`);
