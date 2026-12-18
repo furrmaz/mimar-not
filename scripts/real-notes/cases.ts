@@ -156,8 +156,8 @@ export const CASES: RealCase[] = [
         ],
       }],
     }),
-    // 27 m yapı yüksekliği: 21,50 m'yi aşıyor → iki kaçış merdiveni gerekir; 18 daire → sığınak gerekir
-    expect: { "kacis-ust": true, "siginak-yok": true },
+    // 27 m yapı yüksekliği: 21,50 m'yi aşıyor → motor ikinci (korunumlu) kaçış merdivenini çizer; 18 daire → sığınak gerekir
+    expect: { "kacis-ust": false, "siginak-yok": true },
   },
   {
     id: "07-gebze-ofis",
@@ -334,7 +334,8 @@ export const CASES: RealCase[] = [
         { name: "B Blok", sameAs: "A Blok", footprint: { width: 20, depth: 14 }, floors: [] },
       ],
     }),
-    expect: { "siginak-yok": false, "kacis-ust": true },
+    // 24 m: ikinci kaçış merdiveni çizilir
+    expect: { "siginak-yok": false, "kacis-ust": false },
   },
   {
     id: "19-ticari-konut",

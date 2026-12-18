@@ -9,7 +9,7 @@
 import { structurePlan } from "./structure";
 import type { BuildingLayout, Opening, Rect } from "./layout";
 import { legacyStairInfo, stairGeom } from "./stair";
-import { near, siteLevels } from "./layout";
+import { commonStairs, near, siteLevels } from "./layout";
 import { facadeFaces, floorRects, openingOnFacade, slabSpansAtX, spansAtX } from "./massing";
 import type { Program } from "../shared/schema";
 import { parkingStalls, sitePool, zoningCheck } from "./zoning";
@@ -340,8 +340,8 @@ function drawPlan(d: Space, L: BuildingLayout, fl: BuildingLayout["floors"][numb
     else d.circle("E-PANO", x, y, 0.2);
     d.text("E-PANO", x, y + 0.25, 0.1, pt.label, 1);
   }
-  if (L.stair) {
-    const g = stairGeom(L.stair, L.stairInfo ?? legacyStairInfo(L.stair, L.H), L.H);
+  for (const cs of commonStairs(L)) {
+    const g = stairGeom(cs.rect, cs.info, L.H);
     const rr = (r: Rect) => { const [x, y] = P(r.x, r.y); d.rect("A-MERDIVEN", x, y, r.w, r.h); };
     rr(g.landing);
     for (const f of g.flights) {

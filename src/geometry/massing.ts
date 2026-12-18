@@ -138,11 +138,12 @@ function uniq(v: number[]) {
 
 /** Bir katın döşemesi: o katın ve altındaki katın kapalı hacimleri (konsol altı ve teras döşemesi dahil). */
 export function slabCells(L: BuildingLayout, f: FloorLayout, withHole = true): Rect[] {
-  if (!L.massing) return withHole && L.stair && f !== L.floors[0] ? unionCells([{ x: 0, y: 0, w: L.W, h: L.D }], L.stair) : [{ x: 0, y: 0, w: L.W, h: L.D }];
+  const stairHoles = [L.stair, L.stair2].filter((r): r is Rect => !!r);
+  if (!L.massing) return withHole && stairHoles.length && f !== L.floors[0] ? unionCells([{ x: 0, y: 0, w: L.W, h: L.D }], stairHoles) : [{ x: 0, y: 0, w: L.W, h: L.D }];
   const i = L.floors.indexOf(f);
   const rects = floorRects(f, L).concat(i > 0 ? floorRects(L.floors[i - 1], L) : []);
   const holes = voidRects(f);
-  if (withHole && i > 0 && L.stair) holes.push(L.stair);
+  if (withHole && i > 0) holes.push(...stairHoles);
   return unionCells(rects, holes);
 }
 

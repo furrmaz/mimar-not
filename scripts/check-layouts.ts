@@ -10,7 +10,7 @@ import { SAMPLE_PROGRAM } from "../src/sample";
 import { SITE_PROGRAM } from "../src/sample-site";
 import type { Program, Room, RoomType, Zone } from "../src/shared/schema";
 import { MASS_FEATURES } from "../src/geometry/massing";
-import { floorProblems } from "./layout-checks";
+import { floorProblems } from "../src/geometry/layoutcheck";
 
 let failures = 0;
 let checks = 0;

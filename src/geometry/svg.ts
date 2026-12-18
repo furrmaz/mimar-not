@@ -2,7 +2,7 @@
 import { mepPlan } from "./mep";
 import { smartPlanSVG, type SmartMarker, type SmartPackage } from "./smarthome";
 import type { BuildingLayout, FloorLayout, Opening, Rect } from "./layout";
-import { ZONE_COLORS, near, siteLevels } from "./layout";
+import { ZONE_COLORS, commonStairs, near, siteLevels } from "./layout";
 import type { Program } from "../shared/schema";
 import { parkingStalls, sitePool, zoningCheck } from "./zoning";
 import type { OfficeInfo } from "../office";
@@ -161,7 +161,7 @@ export function planSVG(L: BuildingLayout, floor: FloorLayout, program: Program,
   if (!opts.thumb) for (const f of furnishFloor(floor)) parts.push(primsSVG(furnitureSymbol(f), X, Y));
 
   // Merdiven (U dönüşlü)
-  if (L.stair) parts.push(stairPlan(L.stair, L.stairInfo ?? legacyStairInfo(L.stair, L.H), L.H, X, Y, floor.level === L.floors[L.floors.length - 1].level));
+  for (const cs of commonStairs(L)) parts.push(stairPlan(cs.rect, cs.info, L.H, X, Y, floor.level === L.floors[L.floors.length - 1].level));
   for (const st of floor.stairs ?? []) parts.push(stairPlan(st, legacyStairInfo(st, L.H), L.H, X, Y, !!floor.units?.some((u) => u.part === "upper")));
   // Asansör kuyusu
   for (const r of floor.rooms.filter((r) => r.name === "Asansör")) {

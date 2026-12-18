@@ -139,7 +139,8 @@ export function regulationChecks(program: Program, L: BuildingLayout): RegResult
 
   // ---- Yangın kaçışı (BYKHY md. 48 konutlar)
   const refY = "Yangın Yön. md. 48";
-  if (!apartment || buildingHeight < 21.5) passed.push("kacis-ust");
+  if (!apartment || buildingHeight < 21.5 || (L.stair2 && buildingHeight <= 30.5)) passed.push("kacis-ust");
+  else if (L.stair2) add({ rule: "kacis-ust", severity: "uyari", ref: refY, text: `Yapı yüksekliği ≈ ${f2(buildingHeight)} m: planda iki kaçış merdiveni var (ikincisi yangın kapılı, korunumlu). ${buildingHeight > 51.5 ? "51,50 m üstünde ikisi de yangın güvenlik holü ve basınçlandırmalı olmalı, acil durum asansörü gerekir" : "30,50 m üstünde ikisi de korunumlu olmalı, biri yangın güvenlik holü ya da basınçlandırma ister"}; ana merdivene yangın kapısı ve basınçlandırma ekleyin.`, level: firstFloor.level, floor: firstFloor.name, at: stairAt });
   else {
     const lvl = buildingHeight > 51.5 ? "ikisi de yangın güvenlik holü ve basınçlandırmalı iki kaçış merdiveni ve acil durum asansörü"
       : buildingHeight > 30.5 ? "iki korunumlu kaçış merdiveni (biri yangın güvenlik holü ya da basınçlandırmalı)"

@@ -20,7 +20,7 @@ import { takeoff } from "../src/geometry/takeoff";
 import { furnishFloor } from "../src/geometry/furniture";
 import { roomSchedule, openingSchedule } from "../src/geometry/schedules";
 import { analysisSVG } from "../src/geometry/analysis";
-import { floorProblems } from "./layout-checks";
+import { floorProblems } from "../src/geometry/layoutcheck";
 
 const useApi = process.argv.includes("--api");
 const only = process.env.CASE;
@@ -76,6 +76,11 @@ for (const c of CASES) {
       const missing = want.filter((k) => !placed.has(k));
       ok(!missing.length, ctx, `planda olmayan mekânlar: ${missing.slice(0, 5).join(", ")}`);
       ok(L.floors.length <= 1 || L.stair, ctx, "çok katlı binada merdiven yok");
+      // Yangın Yön. md. 48: 21,50 m üstü apartmanda iki kaçış merdiveni, ikincisi yangın kapılı
+      if (L.apartment && L.floors.length * L.H > 21.5) {
+        ok(L.stair2, ctx, "21,50 m üstü apartmanda ikinci kaçış merdiveni yok");
+        for (const fl of L.floors) ok(fl.rooms.some((r) => r.name === "Kaçış Merdiveni") && fl.openings.some((o) => o.id.includes("-yk")), `${ctx} ${fl.name}`, "kaçış merdiveni ya da yangın kapısı eksik");
+      }
 
       const a = projectAudit(v, L);
       for (const it of a.items) if (it.rule) seenAudit.set(it.rule, (seenAudit.get(it.rule) ?? false) || it.severity !== "oneri");
