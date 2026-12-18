@@ -153,11 +153,11 @@ export function mepPlan(L: BuildingLayout): MepPlan {
     });
     const sx = sh ? sh.rect.x + sh.rect.w / 2 : r.rect.x + r.rect.w / 2, sy = sh ? sh.rect.y + sh.rect.h / 2 : r.rect.y + r.rect.h / 2;
     const best = ext.sort((p, q) => Math.hypot(p.x - sx, p.y - sy) - Math.hypot(q.x - sx, q.y - sy))[0];
-    if (best) points.push({ level: f.level, kind: "kombi", x: r2(best.x), y: r2(best.y), label: "Kombi (dış duvar, hermetik baca)" });
+    if (best) points.push({ level: f.level, kind: "kombi", x: r2(best.x), y: r2(best.y), label: "Kombi" });
     else {
       const x = sh ? (sh.rect.x > r.rect.x + r.rect.w / 2 ? sh.rect.x - 0.3 : sh.rect.x + sh.rect.w + 0.3) : r.rect.x + 0.3;
       const y = sh ? sh.rect.y + sh.rect.h / 2 : r.rect.y + 0.2;
-      points.push({ level: f.level, kind: "kombi", x: r2(x), y: r2(y), label: "Kombi (baca şafttan)" });
+      points.push({ level: f.level, kind: "kombi", x: r2(x), y: r2(y), label: "Kombi" });
     }
   }
 
