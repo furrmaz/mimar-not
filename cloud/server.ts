@@ -374,15 +374,20 @@ export function createCloudApp(o: CloudOptions) {
 
   // ---------- render'lı tanıtım videosu (Kling 3.0 ilk/son kare, Higgsfield) ----------
   const videoCredits = () => { const n = Number(settings.get("VIDEO_RENDER_CREDITS")); return Number.isFinite(n) && n >= 1 ? Math.round(n) : 10; };
+  /** Render'lı video yalnız seçili planlarda (denemede kapalı) */
+  const videoPlanIds = () => (settings.get("VIDEO_PLANS") || "profesyonel,ofis").split(",").map((x) => x.trim()).filter(Boolean);
+  const videoPlanOk = (u: UserRow) => { const e = entitlement(db, u, plans()); return e.status === "active" && !!e.plan && videoPlanIds().includes(e.plan.id); };
+  const videoPlanNames = () => videoPlanIds().map((id) => plans().find((p) => p.id === id)?.label ?? id).join(" ve ");
   app.get("/api/render-video", auth, (req, res) => {
     const u = (req as Authed).user;
     const e = entitlement(db, u, plans());
-    res.json({ available: Boolean(conf().higgsfield), credits: videoCredits(), left: Math.max(0, e.limits.render - e.used.render), maxShots: MAX_VIDEO_SHOTS });
+    res.json({ available: Boolean(conf().higgsfield), planOk: videoPlanOk(u), plans: videoPlanNames(), credits: videoCredits(), left: Math.max(0, e.limits.render - e.used.render), maxShots: MAX_VIDEO_SHOTS });
   });
   app.post("/api/jobs/render-video", auth, (req, res) => {
     const u = (req as Authed).user;
     const c = conf();
     if (!c.higgsfield) { res.status(503).json({ error: "Render'lı video şu an kapalı." }); return; }
+    if (!videoPlanOk(u)) { res.status(403).json({ code: "plan", error: `Render'lı tanıtım videosu ${videoPlanNames()} planlarında var. Render'sız tanıtım videosunu her zaman çekebilirsiniz.` }); return; }
     const credits = videoCredits();
     const q = quotaError(u, "render", credits);
     if (q) { res.status(q.status).json(q); return; }

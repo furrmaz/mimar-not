@@ -129,12 +129,13 @@ export async function callRender(req: RenderRequest, opts: { signal?: AbortSigna
 }
 
 /** Render'lı video kullanılabilir mi; bulutta kaç render hakkı düşer ve kaç hak kaldı */
-export async function videoRenderInfo(): Promise<{ available: boolean; credits: number; left: number | null }> {
+export interface VideoRenderInfo { available: boolean; credits: number; left: number | null; planOk: boolean; plans?: string }
+export async function videoRenderInfo(): Promise<VideoRenderInfo> {
   if (signedIn()) {
-    try { const r = await cloudReq<{ available: boolean; credits: number; left: number }>("/api/render-video"); return r; }
-    catch { return { available: false, credits: 0, left: null }; }
+    try { return await cloudReq<VideoRenderInfo>("/api/render-video"); }
+    catch { return { available: false, credits: 0, left: null, planOk: false }; }
   }
-  return { available: await hasHiggsfield().catch(() => false), credits: 0, left: null };
+  return { available: await hasHiggsfield().catch(() => false), credits: 0, left: null, planOk: true };
 }
 
 export interface VideoRenderResult { clips: { id: string; dur: number; data: string }[]; model: string }

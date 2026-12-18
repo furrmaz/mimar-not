@@ -20,7 +20,7 @@ import { saveOutput } from "../store";
 import { RenderDialog, type RenderCapture } from "./RenderDialog";
 import { aspectValue, nearestAspect, type CameraInfo } from "../shared/render";
 import { MAX_VIDEO_SHOTS, type VideoShotReq } from "../shared/videorender";
-import { callRenderVideo, videoRenderInfo } from "../platform";
+import { callRenderVideo, videoRenderInfo, type VideoRenderInfo } from "../platform";
 import { FACING_NAMES, MONTHS, facingFromText, sunAngles, sunVector, type Facing } from "../geometry/sun";
 import { FURNITURE_CATALOG, furnishFloor, furnitureKey, furnitureLabel, newFurniture, roomSig, rotateFurniture, type Furniture, type FurnitureKind } from "../geometry/furniture";
 import { INTERIOR_STYLES, effectiveInteriorStyle, interiorStyle } from "../geometry/interior";
@@ -76,7 +76,7 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
   const [recAsk, setRecAsk] = useState(false);
   /** Render'lı (fotogerçekçi) video seçeneği ve durumu */
   const [recReal, setRecReal] = useState(false);
-  const [vInfo, setVInfo] = useState<{ available: boolean; credits: number; left: number | null } | null>(null);
+  const [vInfo, setVInfo] = useState<VideoRenderInfo | null>(null);
   const [vJob, setVJob] = useState<null | { stage: string; error?: string; started: number; compose?: boolean }>(null);
   const vAbort = useRef<AbortController | null>(null);
   useEffect(() => { if (recAsk && !viewer && !vInfo) void videoRenderInfo().then(setVInfo); }, [recAsk]);
@@ -1133,12 +1133,13 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
             </div>
             {vInfo?.available && (
               <label className={`rec-real ${recReal ? "on" : ""}`}>
-                <input type="checkbox" checked={recReal} onChange={(e) => setRecReal(e.target.checked)} disabled={vInfo.left !== null && vInfo.left < vInfo.credits} />
+                <input type="checkbox" checked={recReal} onChange={(e) => setRecReal(e.target.checked)} disabled={!vInfo.planOk || (vInfo.left !== null && vInfo.left < vInfo.credits)} />
                 <span>
                   <b>Fotogerçekçi (render'lı) video</b>
                   <span className="muted small">Her çekim gerçek fotoğraf kalitesinde render'lanır ve kamera hareketiyle canlandırılır: havadan giriş, ön ve bahçe cephesi, 2 oda, gün batımı, gece kapanışı (≈ 30 sn). Hazırlanması 5–10 dakika sürer.
-                    {vInfo.credits > 0 && <> Bu video <b>{vInfo.credits} render hakkı</b> kullanır{vInfo.left !== null && <> (kalan: {vInfo.left})</>}.</>}
-                    {vInfo.left !== null && vInfo.left < vInfo.credits && <> Bu dönem yeterli render hakkınız yok.</>}</span>
+                    {!vInfo.planOk && <> <b>{vInfo.plans || "Üst"} planlarında var.</b> Planınızı Hesap ekranından yükseltebilirsiniz.</>}
+                    {vInfo.planOk && vInfo.credits > 0 && <> Bu video <b>{vInfo.credits} render hakkı</b> kullanır{vInfo.left !== null && <> (kalan: {vInfo.left})</>}.</>}
+                    {vInfo.planOk && vInfo.left !== null && vInfo.left < vInfo.credits && <> Bu dönem yeterli render hakkınız yok.</>}</span>
                 </span>
               </label>
             )}

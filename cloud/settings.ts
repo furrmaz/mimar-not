@@ -19,6 +19,8 @@ export const SETTINGS: SettingDef[] = [
   { key: "STT_MONTHLY_MIN" }, { key: "STT_TRIAL_MIN" },
   // Render'lı tanıtım videosu kaç render hakkı düşer (varsayılan 10)
   { key: "VIDEO_RENDER_CREDITS" },
+  // Render'lı video hangi planlarda açık (plan kimlikleri, virgülle; varsayılan profesyonel,ofis)
+  { key: "VIDEO_PLANS" },
   // Pazarlama: müşteri bulma (yalnız yönetim paneli)
   { key: "GOOGLE_PLACES_API_KEY", secret: true },
   // Kartla otomatik abonelik (iyzico Abonelik)

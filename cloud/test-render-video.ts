@@ -58,8 +58,17 @@ const shot = (id: string, inside = false, ambience = "gunduz") => ({ id, dur: id
   ok(Math.abs(estimateVideoCost([5, 4, 4, 3.6, 3.6, 4.2, 4.5]) - (14 * 0.04 + 30 * 0.0714)) < 1e-9, "maliyet tahmini: 14 kare + 30 sn klip ≈ 2,7 $");
   await call("/api/admin/settings", { admin: true, body: { values: { TRIAL_RENDER: "12", VIDEO_RENDER_CREDITS: "10" } } });
   const tok = (await call("/api/auth/register", { body: { email: "v@test.com", password: "parola1234", acceptTerms: true } })).j.token as string;
-  const info = (await call("/api/render-video", { tok })).j;
-  ok(info.available === true && info.credits === 10 && info.left === 12, "bilgi: açık, 10 hak, 12 kalan");
+  let info = (await call("/api/render-video", { tok })).j;
+  ok(info.planOk === false && /Profesyonel ve Ofis/.test(info.plans), "denemede kapalı, hangi planlarda olduğu söylenir");
+  const denied = await call("/api/jobs/render-video", { tok, body: { program: SAMPLE_PROGRAM, aspect: "9:16", shots: [shot("giris")] } });
+  ok(denied.s === 403 && denied.j.code === "plan" && posts.length === 0, "deneme kullanıcısı başlatamaz, ücret doğmaz");
+  await call("/api/admin/settings", { admin: true, body: { values: { VIDEO_PLANS: "profesyonel,ofis" } } });
+  const uid = (await call("/api/me", { tok })).j.id;
+  ok((await call(`/api/admin/users/${uid}/activate`, { admin: true, body: { plan: "baslangic", months: 1 } })).s === 200, "Başlangıç planı");
+  ok((await call("/api/render-video", { tok })).j.planOk === false, "Başlangıç planında kapalı");
+  await call(`/api/admin/users/${uid}/activate`, { admin: true, body: { plan: "profesyonel", months: 1 } });
+  info = (await call("/api/render-video", { tok })).j;
+  ok(info.planOk === true && info.available === true && info.credits === 10 && info.left === 40, "Profesyonel: açık, 10 hak, 40 kalan");
 
   const shots = [shot("giris"), shot("on"), shot("oda-0-r1", true), shot("kapanis", false, "gece")];
   const start = await call("/api/jobs/render-video", { tok, body: { program: SAMPLE_PROGRAM, aspect: "9:16", shots } });
@@ -77,7 +86,11 @@ const shot = (id: string, inside = false, ambience = "gunduz") => ({ id, dur: id
   ok(me.used.render === 10, "video 10 render hakkı düşer");
 
   const again = await call("/api/jobs/render-video", { tok, body: { program: SAMPLE_PROGRAM, aspect: "9:16", shots } });
-  ok(again.s === 402 && /10 render hakkı/.test(again.j.error) && /2 hakkınız/.test(again.j.error), "hak yetmezse başlamaz, kalan hak söylenir");
+  ok(again.s === 200, "hak varken ikinci video başlar");
+  await wait(tok, again.j.id);
+  await call("/api/admin/settings", { admin: true, body: { values: { VIDEO_RENDER_CREDITS: "25" } } });
+  const over = await call("/api/jobs/render-video", { tok, body: { program: SAMPLE_PROGRAM, aspect: "9:16", shots } });
+  ok(over.s === 402 && /25 render hakkı/.test(over.j.error) && /20 hakkınız/.test(over.j.error), "hak yetmezse başlamaz, kalan hak söylenir");
 
   // hesap hatası: aboneye ayar / anahtar söylenmez, hak düşmez
   await call("/api/admin/settings", { admin: true, body: { values: { VIDEO_RENDER_CREDITS: "1" } } });
@@ -86,7 +99,7 @@ const shot = (id: string, inside = false, ambience = "gunduz") => ({ id, dur: id
   const bst = await wait(tok, bad.j.id);
   ok(bst.status === "error" && !/Ayarlar|Key ID|Secret|Higgsfield|anahtar/.test(bst.error) && /hakkınız düşmedi/.test(bst.error), "abone anahtar / servis adı görmez");
   me = (await call("/api/me", { tok })).j;
-  ok(me.used.render === 10, "başarısız video haktan düşmez");
+  ok(me.used.render === 20, "başarısız video haktan düşmez");
   ok((await call("/api/admin/settings", { admin: true })).j.renderAlert, "yönetim panelinde uyarı");
   srv.close(); db.close(); fs.rmSync(dir, { recursive: true, force: true });
 })();
