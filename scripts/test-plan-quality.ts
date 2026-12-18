@@ -6,6 +6,8 @@ import { buildLayout, VARIANTS, type BuildingLayout } from "../src/geometry/layo
 import { autoFurnish } from "../src/geometry/furniture";
 import type { Program, Room, RoomType, Zone } from "../src/shared/schema";
 import { SAMPLES } from "./fixture-plan-samples";
+import { unstackedWet } from "../src/geometry/planfit";
+import { mepPlan } from "../src/geometry/mep";
 
 const HAB: Partial<Record<string, number>> = { ebeveyn: 2.0, yatak: 2.0, cocuk: 2.0, misafir: 2.0, calisma: 2.2, salon: 2.6, yemek: 2.4 };
 const BED = ["ebeveyn", "yatak", "cocuk", "misafir"];
@@ -74,15 +76,27 @@ if (isMain) {
     console.log(`  ${s.key}: ${bad.length ? bad.join(" · ") : "temiz"}`);
   }
   const N = Number(process.env.N ?? 80);
-  for (let i = 0; i < N; i++) for (const v of VARIANTS) add(planQuality(buildLayout(randomHouse(i), { variant: v.id })));
+  let wetUp = 0, unstacked = 0, wcs = 0, farWc = 0;
+  for (let i = 0; i < N; i++) for (const v of VARIANTS) {
+    const L = buildLayout(randomHouse(i), { variant: v.id });
+    add(planQuality(L));
+    wetUp += L.floors.slice(1).reduce((s, f) => s + f.rooms.filter((r) => ["banyo", "wc", "camasir"].includes(r.type)).length, 0);
+    unstacked += unstackedWet(L).length;
+    for (const p of mepPlan(L).pipes) if (p.kind === "atik" && p.dia >= 100) { wcs++; if (p.pts.slice(1).reduce((s, q, k) => s + Math.abs(q[0] - p.pts[k][0]) + Math.abs(q[1] - p.pts[k][1]), 0) > 3.5) farWc++; }
+  }
   const pct = (n: number) => `${n} (${((n / tot.rooms) * 100).toFixed(1)}%)`;
   console.log(`\n${tot.rooms} mahal: şerit yaşama mahali ${pct(tot.strips)}, dar yatak odası ${pct(tot.narrowBeds)}, şerit antre ${pct(tot.antre)}, şerit ıslak/servis ${pct(tot.smallStrips)}, masasız yemek ${tot.noTable}`);
+  console.log(`üst katta alttaki ıslak hacmin üstüne gelmeyen ıslak hacim ${unstacked}/${wetUp} (${((unstacked / wetUp) * 100).toFixed(1)}%), kolona 3,5 m'den uzak klozet ${farWc}/${wcs}`);
   if (!process.env.NOASSERT) {
     const villa = planQuality(buildLayout(SAMPLES[3].program));
     ok(!villa.strips.some((s) => s.includes("1. Kat")), "Villa 1. kat: çocuk odaları şerit değil");
     ok(!villa.antre.length, "Villa: antre şerit değil");
     ok(!SAMPLES.some((s) => planQuality(buildLayout(s.program)).noTable.length), "Örneklerde yemek alanında masa var");
-    ok(tot.strips / tot.rooms < 0.07, `Şerit yaşama mahali oranı < %7 (önce %10.4) (${pct(tot.strips)})`);
+    ok(tot.strips / tot.rooms < 0.04, `Şerit yaşama mahali oranı < %4 (önce %10.4, sonra %6.0) (${pct(tot.strips)})`);
+    ok(tot.narrowBeds / tot.rooms < 0.03, `Dar yatak odası < %3 (önce %3.8) (${pct(tot.narrowBeds)})`);
+    ok(unstacked / wetUp < 0.45, `Üst üste gelmeyen ıslak hacim < %45 (önce %66.7) (${unstacked}/${wetUp})`);
+    ok(farWc / wcs < 0.05, `Kolona uzak klozet < %5 (önce %40.6) (${farWc}/${wcs})`);
+    ok(tot.smallStrips / tot.rooms < 0.01, `Şerit ıslak / servis hacmi < %1 (önce %2.9) (${pct(tot.smallStrips)})`);
     ok(tot.antre / tot.rooms < 0.015, `Şerit antre oranı < %1.5 (önce %2.2) (${pct(tot.antre)})`);
     console.log(failures ? `\n${failures} sorun` : "\nTümü geçti");
     process.exit(failures ? 1 : 0);

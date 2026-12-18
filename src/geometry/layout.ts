@@ -288,6 +288,19 @@ function bestHouseLayout(program: Program, design: DesignOptions): BuildingLayou
     });
     if (!improved) break;
   }
+  // bant dizilişini ters çevirme (ıslak hacimler üst üste, salon–mutfak komşuluğu)
+  for (let round = 0; round < 2 && bestCost >= 0.5; round++) {
+    const k0 = bestKnobs;
+    let improved = false;
+    program.floors.forEach((_, i) => {
+      for (const b of ["front", "back"] as const) {
+        const cur = k0.flipBands?.[i] ?? [];
+        const next = cur.includes(b) ? cur.filter((x) => x !== b) : [...cur, b];
+        if (tryK({ ...k0, flipBands: { ...(k0.flipBands ?? {}), [i]: next } })) improved = true;
+      }
+    });
+    if (!improved) break;
+  }
   return best;
 }
 
@@ -1657,6 +1670,8 @@ export interface HouseKnobs {
   noEnd?: boolean;
   /** kat sırası → öbür banda taşınacak oda adları */
   moves?: Record<number, string[]>;
+  /** kat sırası → oda dizilişi ters çevrilecek bantlar (ıslak hacimleri alt kattakilerin üstüne getirmek için) */
+  flipBands?: Record<number, ("front" | "back")[]>;
 }
 
 function houseLayout(program: Program, design: DesignOptions, knobs: HouseKnobs = {}): BuildingLayout | null {
@@ -1738,6 +1753,9 @@ function houseLayout(program: Program, design: DesignOptions, knobs: HouseKnobs 
       to.splice(tail, 0, r);
     }
     orderSuite(a);
+  });
+  if (knobs.flipBands) assignments.forEach((a, i) => {
+    for (const b of knobs.flipBands![i] ?? []) (b === "front" ? a.front : a.back).reverse();
   });
 
   // Ön bant derinliği: katların alan paylarından (merdiven arka banda yazılır)

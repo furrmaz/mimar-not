@@ -58,6 +58,21 @@ export function floorFit(fl: FloorLayout): FitIssue[] {
   return out;
 }
 
+/** Islak hacimler (banyo, WC, çamaşır) alt kattaki bir ıslak hacmin üstüne gelmiyorsa tesisat kolonu kırılır */
+const WETS = new Set(["banyo", "wc", "camasir"]);
+export function unstackedWet(L: BuildingLayout): string[] {
+  const out: string[] = [];
+  for (let i = 1; i < L.floors.length; i++) {
+    const below = L.floors[i - 1].rooms.filter((r) => WETS.has(r.type) || r.type === "mutfak");
+    for (const r of L.floors[i].rooms) {
+      if (!WETS.has(r.type)) continue;
+      const ok = below.some((q) => Math.min(q.rect.x + q.rect.w, r.rect.x + r.rect.w) - Math.max(q.rect.x, r.rect.x) > 0.5 && Math.min(q.rect.y + q.rect.h, r.rect.y + r.rect.h) - Math.max(q.rect.y, r.rect.y) > 0.5);
+      if (!ok && below.length) out.push(`${L.floors[i].name}/${r.name}`);
+    }
+  }
+  return out;
+}
+
 export function layoutFit(L: BuildingLayout): number {
-  return L.floors.reduce((s, f) => s + floorFit(f).reduce((t, i) => t + i.cost, 0), 0);
+  return L.floors.reduce((s, f) => s + floorFit(f).reduce((t, i) => t + i.cost, 0), 0) + unstackedWet(L).length * 3;
 }
