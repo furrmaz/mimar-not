@@ -19,6 +19,8 @@ import { sitePool, zoningCheck } from "../geometry/zoning";
 import { saveOutput } from "../store";
 import { RenderDialog, type RenderCapture } from "./RenderDialog";
 import { aspectValue, nearestAspect, type CameraInfo } from "../shared/render";
+import { MAX_VIDEO_SHOTS, type VideoShotReq } from "../shared/videorender";
+import { callRenderVideo, videoRenderInfo, type VideoRenderInfo } from "../platform";
 import { FACING_NAMES, MONTHS, facingFromText, sunAngles, sunVector, type Facing } from "../geometry/sun";
 import { FURNITURE_CATALOG, furnishFloor, furnitureKey, furnitureLabel, newFurniture, roomSig, rotateFurniture, type Furniture, type FurnitureKind } from "../geometry/furniture";
 import { INTERIOR_STYLES, effectiveInteriorStyle, interiorStyle } from "../geometry/interior";
@@ -69,9 +71,15 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
   /** Işık: gündüz / gün batımı / gece (gerçekçi görünümde) */
   const [ambience, setAmbienceState] = useState<Ambience>("gunduz");
   /** Sunum turu ya da video kaydı sürüyor: model mobilyalı kurulur, kamera betikle sürülür */
-  const [tour, setTour] = useState<null | { kind: "play" | "record"; caption?: { title?: string; sub?: string; key: string }; progress: number }>(null);
+  const [tour, setTour] = useState<null | { kind: "play" | "record" | "keys"; caption?: { title?: string; sub?: string; key: string }; progress: number }>(null);
   const tourRef = useRef<{ cancel: boolean } | null>(null);
   const [recAsk, setRecAsk] = useState(false);
+  /** Render'lı (fotogerçekçi) video seçeneği ve durumu */
+  const [recReal, setRecReal] = useState(false);
+  const [vInfo, setVInfo] = useState<VideoRenderInfo | null>(null);
+  const [vJob, setVJob] = useState<null | { stage: string; error?: string; started: number; compose?: boolean }>(null);
+  const vAbort = useRef<AbortController | null>(null);
+  useEffect(() => { if (recAsk && !viewer && !vInfo) void videoRenderInfo().then(setVInfo); }, [recAsk]);
   const recPreview = useRef<HTMLDivElement>(null);
   /** Gezintide konum (mini plan ve oda kartı için) */
   const [pos, setPos] = useState<{ x: number; z: number; yaw: number } | null>(null);
@@ -564,6 +572,84 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     if (blob && finished) await saveOutput(`${program.projectName}-tanitim-videosu`, mime.startsWith("video/mp4") ? "mp4" : "webm", blob);
   };
 
+  /** Render'lı tanıtım videosu: her çekimin ilk / son karesi alınır, Planhane fotogerçekçi kliplere çevirir,
+   *  klipler yazılarla birleştirilip MP4 kaydedilir. */
+  const runRenderedVideo = async (size: { w: number; h: number }) => {
+    const c = ctx.current;
+    if (!c || tour || c.renderer.xr.isPresenting) return;
+    const mime = pickMime();
+    if (!mime) { alert("Bu tarayıcı video kaydını desteklemiyor. Planhane masaüstü uygulamasında ya da Chrome / Edge'de deneyin."); return; }
+    const aspect = size.w > size.h ? "16:9" : size.w < size.h ? "9:16" : "1:1";
+    // Kareler modele en uzun kenarı 1280 px gider
+    const k = 1280 / Math.max(size.w, size.h);
+    const kw = Math.round(size.w * k), kh = Math.round(size.h * k);
+    const all = videoShots(layout, program, size.w / size.h, credits);
+    const rooms = all.filter((x) => x.inside).slice(0, 2);
+    const shots = all.filter((x) => !x.inside && x.id !== "gece").flatMap((x) => (x.id === "bahce" ? [x, ...rooms] : [x])).slice(0, MAX_VIDEO_SHOTS);
+    tourRef.current = { cancel: false };
+    setMode("dis");
+    setTour({ kind: "keys", progress: 0 });
+    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    c.renderer.setPixelRatio(1);
+    c.renderer.setSize(kw, kh, false);
+    c.composer.setPixelRatio(1);
+    c.composer.setSize(kw, kh);
+    c.camera.aspect = kw / kh;
+    c.camera.updateProjectionMatrix();
+    const grab = (pose: CamPose, amb: Ambience, inside: boolean) => new Promise<string>((resolve) => {
+      let n = 0;
+      applyAmbience(c, amb, inside, layout);
+      live.current.script = () => { setPose(c, pose); };
+      live.current.after = () => {
+        if (++n < 3) return; // gölge ve ışık otursun
+        live.current.script = null; live.current.after = null;
+        resolve(c.renderer.domElement.toDataURL("image/jpeg", 0.9));
+      };
+    });
+    const req: VideoShotReq[] = [];
+    for (const sh of shots) {
+      if (tourRef.current?.cancel) break;
+      setTour((x) => x && { ...x, caption: { title: sh.title, key: sh.id } });
+      const start = await grab(sh.pose(0.02), sh.ambience, sh.inside);
+      const end = await grab(sh.pose(0.98), sh.ambience, sh.inside);
+      let room: VideoShotReq["room"];
+      if (sh.inside) {
+        const m = /^oda-(-?\d+)-(.+)$/.exec(sh.id);
+        const r = m ? layout.floors.find((f) => f.level === Number(m[1]))?.rooms.find((x) => x.id === m[2]) : undefined;
+        room = { name: r ? ROOM_EN[r.type] ?? "room" : "room", type: r?.type ?? "", area: r ? r.rect.w * r.rect.h : undefined };
+      }
+      req.push({ id: sh.id, dur: sh.dur, inside: sh.inside, ambience: sh.ambience, start, end, room, move: SHOT_MOVE[sh.id.startsWith("oda-") ? "oda" : sh.id] });
+    }
+    const cancelled = !!tourRef.current?.cancel;
+    tourRef.current = null;
+    setTour(null);
+    c.resize();
+    c.camera.fov = 40;
+    c.camera.updateProjectionMatrix();
+    placeOrbit();
+    if (cancelled || !req.length) return;
+
+    const ac = new AbortController();
+    vAbort.current = ac;
+    setVJob({ stage: "Planhane videoyu hazırlıyor…", started: Date.now() });
+    try {
+      const out = await callRenderVideo(
+        { program, aspect, shots: req, refs: refImages.slice(0, 1), interiorStyle: interiorStyle(styleId).en },
+        { signal: ac.signal, onStatus: (st) => setVJob((v) => v && { ...v, stage: st }) },
+      );
+      setVJob((v) => v && { ...v, stage: "Çekimler birleştiriliyor…", compose: true });
+      const blob = await composeClips(out.clips.map((cl) => ({ data: cl.data, shot: shots.find((x) => x.id === cl.id) ?? shots[0] })), size, mime, credits[0] || "Planhane", recPreview, ac.signal);
+      if (blob) await saveOutput(`${program.projectName}-tanitim-videosu-render`, mime.startsWith("video/mp4") ? "mp4" : "webm", blob);
+      setVJob(null);
+    } catch (e) {
+      if ((e as Error).name === "AbortError") { setVJob(null); return; }
+      setVJob((v) => ({ started: v?.started ?? Date.now(), stage: "", error: (e as Error).message }));
+    } finally {
+      vAbort.current = null;
+    }
+  };
+
   // Gezintide konum: mini plan ve oda kartı
   useEffect(() => {
     if (mode !== "gezi") { setPos(null); return; }
@@ -1039,14 +1125,45 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
             <p className="muted small" style={{ margin: 0 }}>Planhane binanın çevresinde ve içinde otomatik bir kamera turu çeker: havadan giriş, ön ve bahçe cephesi, öne çıkan odalar (adı ve alanıyla), gün batımı ve gece. Kapanışta ofis bilginiz yazar. Yaklaşık {Math.round(shotsDuration(videoShots(layout, program, 16 / 9, credits)))} saniye; kayıt süresince bu sekmeyi açık tutun.</p>
             <div className="rec-formats">
               {([["Dikey 9:16", "Instagram Reels, TikTok, WhatsApp durum", 1080, 1920], ["Yatay 16:9", "YouTube, sunum, web sitesi", 1920, 1080], ["Kare 1:1", "Instagram gönderisi", 1080, 1080]] as [string, string, number, number][]).map(([name, hint, w, h]) => (
-                <button key={name} className="rec-format" onClick={() => { setRecAsk(false); void runTour({ w, h }); }}>
+                <button key={name} className="rec-format" onClick={() => { setRecAsk(false); void (recReal ? runRenderedVideo({ w, h }) : runTour({ w, h })); }}>
                   <i style={{ aspectRatio: `${w} / ${h}` }} />
                   <b>{name}</b><span className="muted small">{hint}</span><span className="muted small">{w}×{h}</span>
                 </button>
               ))}
             </div>
+            {vInfo?.available && (
+              <label className={`rec-real ${recReal ? "on" : ""}`}>
+                <input type="checkbox" checked={recReal} onChange={(e) => setRecReal(e.target.checked)} disabled={!vInfo.planOk || (vInfo.left !== null && vInfo.left < vInfo.credits)} />
+                <span>
+                  <b>Fotogerçekçi (render'lı) video</b>
+                  <span className="muted small">Her çekim gerçek fotoğraf kalitesinde render'lanır ve kamera hareketiyle canlandırılır: havadan giriş, ön ve bahçe cephesi, 2 oda, gün batımı, gece kapanışı (≈ 30 sn). Hazırlanması 5–10 dakika sürer.
+                    {!vInfo.planOk && <> <b>{vInfo.plans || "Üst"} planlarında var.</b> Planınızı Hesap ekranından yükseltebilirsiniz.</>}
+                    {vInfo.planOk && vInfo.credits > 0 && <> Bu video <b>{vInfo.credits} render hakkı</b> kullanır{vInfo.left !== null && <> (kalan: {vInfo.left})</>}.</>}
+                    {vInfo.planOk && vInfo.left !== null && vInfo.left < vInfo.credits && <> Bu dönem yeterli render hakkınız yok.</>}</span>
+                </span>
+              </label>
+            )}
             {!credits.length && <p className="muted small" style={{ margin: 0 }}>İpucu: Ayarlar'da ofis adınızı ve iletişim bilginizi girerseniz videonun köşesinde ve kapanışında görünür.</p>}
             <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn ghost" onClick={() => setRecAsk(false)}>Vazgeç</button></div>
+          </div>
+        </div>
+      )}
+      {(tour?.kind === "keys" || vJob) && (
+        <div className="modal-bg">
+          <div className="modal rec-modal" role="dialog" aria-label="Render'lı video hazırlanıyor">
+            <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>{!vJob?.error && <span className="rec-dot" />} {vJob?.error ? "Video hazırlanamadı" : "Render'lı tanıtım videosu"}</h2>
+            {vJob?.compose && <div className="rec-preview" ref={recPreview} />}
+            {vJob?.error ? <p className="small" style={{ margin: 0 }}>{vJob.error}</p> : (
+              <p className="muted small" style={{ margin: 0 }}>
+                {tour?.kind === "keys" ? `Çekim kareleri alınıyor${tour.caption?.title ? `: ${tour.caption.title}` : "…"}` : vJob?.stage}
+                {vJob && !vJob.compose && <><br />Planhane her çekimi fotoğraf gerçekliğinde render'layıp canlandırıyor; genelde 5–10 dakika sürer. Bu sekmeyi açık tutun, bitince video kaydedilir.</>}
+              </p>
+            )}
+            <div className="row" style={{ justifyContent: "flex-end" }}>
+              {vJob?.error
+                ? <button className="btn" onClick={() => setVJob(null)}>Kapat</button>
+                : <button className="btn ghost" onClick={() => { if (tourRef.current) tourRef.current.cancel = true; vAbort.current?.abort(); }}>İptal</button>}
+            </div>
           </div>
         </div>
       )}
@@ -1219,6 +1336,65 @@ function fitText(g: CanvasRenderingContext2D, t: string, max: number, size: numb
     if (g.measureText(t).width <= max || px <= 10) return;
     px = Math.floor(px * 0.92);
   }
+}
+
+/** Render'lı videoda çekimlerin kamera hareketi (video modeline İngilizce) */
+const SHOT_MOVE: Record<string, string> = {
+  giris: "slow aerial drone descent, gently arcing towards the building",
+  on: "slow lateral tracking shot along the front facade at eye level",
+  bahce: "slow drone arc around the rear garden facade",
+  oda: "slow gimbal pan across the room at eye level",
+  gunbatimi: "slow aerial orbit around the house at sunset",
+  kapanis: "slow rising drone pull-back at night",
+};
+
+/** Klipleri sırayla oynatıp yazılarla tek videoya kaydeder (MediaRecorder). */
+async function composeClips(list: { data: string; shot: Shot }[], size: { w: number; h: number }, mime: string, brand: string, preview: React.RefObject<HTMLDivElement | null>, signal: AbortSignal): Promise<Blob | null> {
+  const { w: W, h: H } = size;
+  const comp = document.createElement("canvas");
+  comp.width = W; comp.height = H;
+  const g = comp.getContext("2d")!;
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+  // önce hepsini yükle: geçişler kesintisiz olsun
+  const vids = await Promise.all(list.map(async (x) => {
+    const url = URL.createObjectURL(await (await fetch(x.data)).blob());
+    const v = document.createElement("video");
+    v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+    await new Promise<void>((ok, bad) => { v.oncanplaythrough = () => ok(); v.onerror = () => bad(new Error("Video çekimi açılamadı.")); });
+    return { v, url, shot: x.shot };
+  }));
+  await new Promise((r) => setTimeout(r, 0));
+  preview.current?.replaceChildren(comp);
+  const rec = new MediaRecorder(comp.captureStream(30), { mimeType: mime, videoBitsPerSecond: 12_000_000 });
+  const chunks: Blob[] = [];
+  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  rec.start(500);
+  try {
+    for (let i = 0; i < vids.length; i++) {
+      const { v, shot } = vids[i];
+      if (signal.aborted) throw new DOMException("İptal", "AbortError");
+      const dur = v.duration || shot.dur;
+      const sh = { ...shot, dur };
+      // kadrajı doldur (cover)
+      const s = Math.max(W / v.videoWidth, H / v.videoHeight);
+      const dw = v.videoWidth * s, dh = v.videoHeight * s;
+      await v.play();
+      await new Promise<void>((done) => {
+        const draw = () => {
+          g.drawImage(v, (W - dw) / 2, (H - dh) / 2, dw, dh);
+          drawCaption(g, W, H, sh, v.currentTime, i === 0 || i === vids.length - 1, brand);
+          if (v.ended || signal.aborted) { done(); return; }
+          requestAnimationFrame(draw);
+        };
+        requestAnimationFrame(draw);
+      });
+    }
+  } finally {
+    await new Promise<void>((r) => { rec.onstop = () => r(); rec.stop(); });
+    for (const x of vids) URL.revokeObjectURL(x.url);
+  }
+  if (signal.aborted) return null;
+  return new Blob(chunks, { type: mime.split(";")[0] });
 }
 
 /** Render talimatı için oda ve mobilya adları (İngilizce) */

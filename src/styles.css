@@ -619,6 +619,10 @@ table.takeoff td.num { white-space: nowrap; }
 .rec-formats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .rec-format { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); cursor: pointer; font: inherit; color: inherit; text-align: center; }
 .rec-format:hover { border-color: var(--accent); }
+.rec-real { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); cursor: pointer; }
+.rec-real.on { border-color: var(--accent); }
+.rec-real > span { display: flex; flex-direction: column; gap: 3px; }
+.rec-real input { margin-top: 3px; }
 .rec-format i { display: block; height: 54px; max-width: 96px; border: 2px solid currentColor; border-radius: 6px; opacity: .55; margin-bottom: 4px; }
 .rec-preview { background: #111; border-radius: 10px; overflow: hidden; display: grid; place-items: center; height: min(52vh, 420px); }
 .rec-preview canvas { max-width: 100%; max-height: 100%; display: block; }

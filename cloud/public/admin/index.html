@@ -248,7 +248,7 @@ async function openUser(id, note) {
     </table>
     <h3>Son kullanım</h3>
     <table><tr><th>Zaman</th><th>Tür</th><th>Sonuç</th><th>Maliyet</th></tr>
-      ${usage.map((x) => `<tr><td class="small">${dt(x.at)}</td><td>${x.kind === "generate" ? "Üretim" : x.kind === "transcribe" ? "Ses → metin" : "Render"} <span class="muted small">${esc(x.detail.slice(0, 80))}</span></td><td>${x.ok ? "✓" : "✗"}</td><td>${usd(x.cost_usd)}<div class="muted small">${x.input_tokens && x.kind !== "transcribe" ? `${x.input_tokens}/${x.output_tokens} tk` : ""}</div></td></tr>`).join("") || `<tr><td colspan="4" class="muted">Yok</td></tr>`}
+      ${usage.map((x) => `<tr><td class="small">${dt(x.at)}</td><td>${x.kind === "generate" ? "Üretim" : x.kind === "transcribe" ? "Ses → metin" : x.kind === "render_video" ? "Render'lı video" : "Render"} <span class="muted small">${esc(x.detail.slice(0, 80))}</span></td><td>${x.ok ? "✓" : "✗"}</td><td>${usd(x.cost_usd)}<div class="muted small">${x.input_tokens && x.kind !== "transcribe" && x.kind !== "render_video" ? `${x.input_tokens}/${x.output_tokens} tk` : ""}</div></td></tr>`).join("") || `<tr><td colspan="4" class="muted">Yok</td></tr>`}
     </table>
     <h3>Cihazlar</h3>
     <div class="small muted">${sessions.map((s) => `${esc(s.device)} · son ${dt(s.last_seen)}`).join("<br>") || "Oturum yok"}</div>`;
@@ -313,6 +313,8 @@ async function loadSettings(note) {
         ${fld("CLAUDE_MODEL", "Claude modeli", { list: "models", ph: S.model, help: "Boşsa claude-opus-5-5." })}
         ${fld("HF_API_KEY_ID", "Higgsfield Key ID", { help: 'cloud.higgsfield.ai → API Keys. "KeyID:Secret" tek parça da yapıştırılabilir.' })}
         ${fld("HF_API_KEY_SECRET", "Higgsfield Secret")}
+        ${fld("VIDEO_RENDER_CREDITS", "Render'lı tanıtım videosu kaç render hakkı düşer", { type: "number", ph: "10", help: "Bir video ≈ 7 çekim × 2 kare (Qwen) + ≈ 30 sn Kling 3.0 ≈ 2,7 $. Render'sız video ücretsizdir." })}
+        ${fld("VIDEO_PLANS", "Render'lı video hangi planlarda açık", { ph: "profesyonel,ofis", help: "Plan kimlikleri, virgülle. Denemede kapalıdır." })}
       </div>`,
       `<button data-test="claude">Claude'u dene</button><button data-test="higgsfield">Higgsfield'ı dene</button>`)}
     ${box("stt", "Görüşme kaydı → metin", `Mimarların uygulamada kaydettiği görüşmeler bu servisle Türkçe metne çevrilir. Groq (Whisper large v3 turbo) saatte ≈ 0,04 $; OpenAI (gpt-4o-mini-transcribe) saatte ≈ 0,18 $ ve yalnız Groq çalışmazsa yedek olarak kullanılır. Durum: <b>${S.hasStt ? "açık" : "kapalı"}</b>. Abonelere anahtar ya da servis adı gösterilmez.${S.sttAlert ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#fdecea;color:#8a1c12"><b>Ses → metin çalışmıyor.</b> Son hata (${new Date(S.sttAlert.at).toLocaleString("tr-TR")}): ${esc(S.sttAlert.message)} Anahtarı yeniden girip "Ses servisini dene" düğmesine basın.</div>` : ""}`,

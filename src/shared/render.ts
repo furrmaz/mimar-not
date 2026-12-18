@@ -152,7 +152,7 @@ export function renderPrompt(p: Program, extra = "", refCount = 0, camera?: Came
 }
 
 type Fetch = typeof fetch;
-const API = "https://api.higgsfield.ai";
+export const API = "https://api.higgsfield.ai";
 
 function dataUrlToBlob(d: string): Blob {
   const m = /^data:([^;]+);base64,(.*)$/.exec(d);
@@ -163,7 +163,7 @@ function dataUrlToBlob(d: string): Blob {
   return new Blob([u8], { type: m[1] });
 }
 
-async function hfJson(f: Fetch, keys: HiggsfieldKeys, url: string, init: RequestInit = {}, api = API) {
+export async function hfJson(f: Fetch, keys: HiggsfieldKeys, url: string, init: RequestInit = {}, api = API) {
   const res = await f(url.startsWith("http") ? url : api + url, {
     ...init,
     headers: { Authorization: `Key ${keys.keyId}:${keys.secret}`, "Content-Type": "application/json", Accept: "application/json", ...(init.headers ?? {}) },
@@ -181,7 +181,7 @@ async function hfJson(f: Fetch, keys: HiggsfieldKeys, url: string, init: Request
   return data;
 }
 
-async function upload(f: Fetch, keys: HiggsfieldKeys, dataUrl: string, api = API) {
+export async function upload(f: Fetch, keys: HiggsfieldKeys, dataUrl: string, api = API) {
   const blob = dataUrlToBlob(dataUrl);
   const up = (await hfJson(f, keys, "/files/generate-upload-url", { method: "POST", body: JSON.stringify({ content_type: blob.type }) }, api)) as {
     public_url: string; upload_url: string; upload_headers?: Record<string, string>;
