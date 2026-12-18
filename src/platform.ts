@@ -3,8 +3,9 @@
 // doğrudan cihazdan çağrılır; anahtarlar yalnız bu cihazda (tarayıcı/uygulama deposu) saklanır.
 import type { GenerateRequest, GenerateResult } from "./shared/generate";
 import type { RenderRequest } from "./shared/render";
+import { renderVideoWithHiggsfield, type VideoRenderRequest } from "./shared/videorender";
 import { desktop } from "./desktop";
-import { CloudError, cloudConfigured, requestAccountDialog, runJob, signedIn } from "./cloud";
+import { CloudError, cloudConfigured, req as cloudReq, requestAccountDialog, runJob, signedIn } from "./cloud";
 
 type Cap = { isNativePlatform?: () => boolean; getPlatform?: () => string };
 const cap = (): Cap | undefined => (window as unknown as { Capacitor?: Cap }).Capacitor;
@@ -40,7 +41,7 @@ export class ApiError extends Error {
 const LOGIN_MSG = "Proje üretmek için Planhane hesabınızla giriş yapın (sağ üstte Hesap).";
 
 /** Bulut hesabıyla iş çalıştırır; hata türlerini uygulamanın ApiError'una çevirir. */
-async function viaCloud<T>(kind: "generate" | "render", body: unknown, opts: { signal?: AbortSignal; onStatus?: (s: string) => void }): Promise<T> {
+async function viaCloud<T>(kind: "generate" | "render" | "render-video", body: unknown, opts: { signal?: AbortSignal; onStatus?: (s: string) => void }): Promise<T> {
   try {
     return await runJob<T>(kind, body, opts);
   } catch (e) {
@@ -125,6 +126,51 @@ export async function callRender(req: RenderRequest, opts: { signal?: AbortSigna
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(data.error ?? `Sunucu hatası (${res.status})`);
   return data as RenderResult;
+}
+
+/** Render'lı video kullanılabilir mi; bulutta kaç render hakkı düşer ve kaç hak kaldı */
+export async function videoRenderInfo(): Promise<{ available: boolean; credits: number; left: number | null }> {
+  if (signedIn()) {
+    try { const r = await cloudReq<{ available: boolean; credits: number; left: number }>("/api/render-video"); return r; }
+    catch { return { available: false, credits: 0, left: null }; }
+  }
+  return { available: await hasHiggsfield().catch(() => false), credits: 0, left: null };
+}
+
+export interface VideoRenderResult { clips: { id: string; dur: number; data: string }[]; model: string }
+
+/** Render'lı tanıtım videosunun klipleri (her çekim için MP4 data URL'i). 5–10 dk sürer. */
+export async function callRenderVideo(req: VideoRenderRequest, opts: { signal?: AbortSignal; onStatus?: (s: string) => void } = {}): Promise<VideoRenderResult> {
+  if (signedIn()) return viaCloud<VideoRenderResult>("render-video", req, opts);
+  if (STANDALONE) {
+    const k = loadKeys();
+    const f = window.fetch.bind(window);
+    try {
+      const out = await renderVideoWithHiggsfield(req, { keyId: k.hfId?.trim() ?? "", secret: k.hfSecret?.trim() ?? "" }, { fetch: f, api: testBase("hf"), ...opts });
+      const clips = [];
+      for (const c of out.clips) {
+        const data = await toDataUrl(f, c.url);
+        if (!data) throw new ApiError("Video çekimi indirilemedi.");
+        clips.push({ id: c.id, dur: c.dur, data });
+      }
+      return { clips, model: out.model };
+    } catch (e) {
+      if (e instanceof TypeError && !isNative())
+        throw new ApiError("Tarayıcı render servisine doğrudan bağlanamadı (tarayıcı güvenlik kısıtı). Render'lı video için hesabınızla giriş yapın ya da masaüstü / Android sürümünü kullanın.");
+      throw e;
+    }
+  }
+  opts.onStatus?.("Video render'lanıyor… (5–10 dk)");
+  let res: Response;
+  try {
+    res = await fetch("api/render-video", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req), signal: opts.signal });
+  } catch (e) {
+    if ((e as Error).name === "AbortError") throw e;
+    throw new ApiError("Sunucuya ulaşılamadı.");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(data.error ?? `Sunucu hatası (${res.status})`);
+  return data as VideoRenderResult;
 }
 
 /** Ayarlarda Higgsfield anahtarı var mı */

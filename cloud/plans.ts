@@ -119,7 +119,7 @@ export function entitlement(db: DB, u: UserRow, plans: Plan[], now = Date.now())
     status = "expired"; periodStart = now; periodEnd = now; until = u.plan_until ?? u.trial_until;
   }
   const row = db
-    .prepare("SELECT SUM(kind='generate') AS g, SUM(kind='render') AS r FROM usage WHERE user_id=? AND ok=1 AND at>=? AND at<?")
+    .prepare("SELECT SUM(kind='generate') AS g, SUM(CASE WHEN kind='render' THEN 1 WHEN kind='render_video' THEN MAX(input_tokens,1) ELSE 0 END) AS r FROM usage WHERE user_id=? AND ok=1 AND at>=? AND at<?")
     .get(u.id, periodStart, Math.max(periodEnd, now + 1)) as { g: number | null; r: number | null };
   return { status, plan, periodStart, periodEnd, until, limits, used: { generate: row.g ?? 0, render: row.r ?? 0 }, ...frozen };
 }

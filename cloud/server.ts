@@ -12,6 +12,7 @@ import { claudeCost, entitlement, loadPlans, loadTrial, parsePlans, planSeats, s
 import { generateWithClaude, GenerateError, DEFAULT_MODEL, type GenerateRequest } from "../src/shared/generate";
 import { renderWithHiggsfield, testHiggsfield, normalizeHiggsfieldKeys, HiggsfieldAccountError, RENDER_MODELS, type RenderRequest } from "../src/shared/render";
 import { writeRenderPrompt } from "../src/shared/renderprompt";
+import { renderVideoWithHiggsfield, MAX_VIDEO_SHOTS, type VideoRenderRequest } from "../src/shared/videorender";
 import { ADMIN_COOKIE, ADMIN_SESSION_MS, adminSessions, checkAdminPassword, hashAdminPassword, readCookie, validAdminHash } from "./adminauth";
 import { openSettings } from "./settings";
 import { mountOffice } from "./office";
@@ -36,6 +37,8 @@ export interface CloudOptions {
   claudeClient?: (apiKey: string) => Anthropic;
   renderFetch?: typeof fetch;
   higgsfieldApi?: string;
+  /** Yalnız testler: Higgsfield durum sorgusu arasında bekleme */
+  renderWait?: (ms: number) => Promise<void>;
   /** Test için Google Places adresi */
   placesApi?: string;
   /** Test için konuşma tanıma adresleri */
@@ -82,7 +85,7 @@ function limiter(max: number, windowMs: number) {
 interface Job {
   id: string;
   userId: number;
-  kind: "generate" | "render";
+  kind: "generate" | "render" | "render_video";
   status: "running" | "done" | "error";
   stage?: string;
   result?: unknown;
@@ -261,13 +264,15 @@ export function createCloudApp(o: CloudOptions) {
   mountTeam(app, { db, auth, seats: (u) => { const e = entitlement(db, u, plans()); return planSeats(e.status, e.plan); } });
 
   // ---------- işler (üretim ve render) ----------
-  const quotaError = (u: UserRow, kind: "generate" | "render") => {
+  const quotaError = (u: UserRow, kind: "generate" | "render", need = 1) => {
     const e = entitlement(db, u, plans());
     const running = [...jobs.values()].filter((j) => j.userId === u.id && j.status === "running");
-    if (running.some((j) => j.kind === kind)) return { status: 409, error: kind === "generate" ? "Zaten devam eden bir üretiminiz var. Bitmesini bekleyin ya da durdurun." : "Zaten devam eden bir render var." };
+    if (running.some((j) => j.kind === kind || (kind === "render" && j.kind === "render_video"))) return { status: 409, error: kind === "generate" ? "Zaten devam eden bir üretiminiz var. Bitmesini bekleyin ya da durdurun." : "Zaten devam eden bir render var." };
     if (e.status === "disabled") return { status: 403, error: "Hesabınız kapatılmış. Bizimle iletişime geçin.", code: "disabled" };
     if (e.status === "frozen") return { status: 403, code: "frozen", error: `Üyeliğiniz ${new Date(e.frozenAt!).toLocaleDateString("tr-TR")} tarihinde donduruldu. Kalan ${Math.ceil(e.frozenLeft! / DAY)} gününüz korunuyor; üyelik yeniden açıldığında kaldığı yerden devam eder. Açtırmak için bizimle iletişime geçin.` };
     if (e.status === "expired") return { status: 402, error: e.plan || u.plan_until ? "Aboneliğinizin süresi doldu. Devam etmek için aboneliğinizi yenileyin." : "Deneme süreniz bitti. Devam etmek için abone olun.", code: "expired" };
+    if (need > 1 && e.used[kind] + need > e.limits[kind] && e.used[kind] < e.limits[kind])
+      return { status: 402, code: "quota", error: `Render'lı tanıtım videosu ${need} render hakkı kullanır; bu dönem ${e.limits[kind] - e.used[kind]} hakkınız kaldı. Render'sız tanıtım videosunu her zaman ücretsiz çekebilirsiniz.` };
     if (e.used[kind] >= e.limits[kind]) {
       const what = kind === "generate" ? "üretim" : "render";
       return { status: 402, code: "quota", error: e.status === "trial"
@@ -362,6 +367,53 @@ export function createCloudApp(o: CloudOptions) {
           throw new Error("Gerçekçi render şu an kullanılamıyor. Render hakkınız düşmedi; biraz sonra yeniden deneyin ya da bizimle iletişime geçin.");
         }
         throw e;
+      }
+    });
+    res.json({ id: job.id });
+  });
+
+  // ---------- render'lı tanıtım videosu (Kling 3.0 ilk/son kare, Higgsfield) ----------
+  const videoCredits = () => { const n = Number(settings.get("VIDEO_RENDER_CREDITS")); return Number.isFinite(n) && n >= 1 ? Math.round(n) : 10; };
+  app.get("/api/render-video", auth, (req, res) => {
+    const u = (req as Authed).user;
+    const e = entitlement(db, u, plans());
+    res.json({ available: Boolean(conf().higgsfield), credits: videoCredits(), left: Math.max(0, e.limits.render - e.used.render), maxShots: MAX_VIDEO_SHOTS });
+  });
+  app.post("/api/jobs/render-video", auth, (req, res) => {
+    const u = (req as Authed).user;
+    const c = conf();
+    if (!c.higgsfield) { res.status(503).json({ error: "Render'lı video şu an kapalı." }); return; }
+    const credits = videoCredits();
+    const q = quotaError(u, "render", credits);
+    if (q) { res.status(q.status).json(q); return; }
+    const body = (req.body ?? {}) as VideoRenderRequest;
+    if (!Array.isArray(body.shots) || !body.shots.length || !body.program) { res.status(400).json({ error: "Video çekimleri eksik." }); return; }
+    body.shots = body.shots.slice(0, MAX_VIDEO_SHOTS);
+    const keys = c.higgsfield;
+    const f = o.renderFetch ?? fetch;
+    const job = startJob(u, "render_video", async (job) => {
+      try {
+        const out = await renderVideoWithHiggsfield(body, keys, { signal: job.ac.signal, fetch: o.renderFetch, api: o.higgsfieldApi, wait: o.renderWait, onStatus: (s) => { job.stage = s; } });
+        job.stage = "Video indiriliyor…";
+        const clips = [];
+        for (const cl of out.clips) {
+          const r = await f(cl.url);
+          if (!r.ok) throw new Error(`Video çekimi indirilemedi (${r.status}).`);
+          const buf = Buffer.from(await r.arrayBuffer());
+          clips.push({ id: cl.id, dur: cl.dur, data: `data:${r.headers.get("content-type")?.startsWith("video/") ? r.headers.get("content-type") : "video/mp4"};base64,${buf.toString("base64")}` });
+        }
+        renderAlert = null;
+        db.prepare("INSERT INTO usage (user_id,kind,at,ok,model,input_tokens,output_tokens,cost_usd,detail) VALUES (?,?,?,?,?,?,?,?,?)")
+          .run(u.id, "render_video", Date.now(), 1, out.model, credits, out.clips.length, out.costUsd, `${out.clips.length} çekim, ${out.clips.reduce((t, x) => t + x.dur, 0)} sn`);
+        return { clips, model: out.model };
+      } catch (e) {
+        if (!job.ac.signal.aborted) logUsage(u.id, "render_video", false, { detail: (e as Error).message });
+        if (e instanceof HiggsfieldAccountError) {
+          renderAlert = { at: Date.now(), message: e.message };
+          console.error("[render-video] Higgsfield hesabı:", e.message);
+          throw new Error("Render'lı video şu an üretilemiyor. Render hakkınız düşmedi; biraz sonra yeniden deneyin ya da bizimle iletişime geçin.");
+        }
+        throw new Error(`${(e as Error).message} Render hakkınız düşmedi.`);
       }
     });
     res.json({ id: job.id });
@@ -609,7 +661,7 @@ export function createCloudApp(o: CloudOptions) {
       monthRevenueTry: n("SELECT COALESCE(SUM(amount_try),0) AS n FROM payments WHERE at>=?", ms),
       monthCostUsd: n("SELECT COALESCE(SUM(cost_usd),0) AS n FROM usage WHERE at>=?", ms),
       monthGenerations: n("SELECT COUNT(*) AS n FROM usage WHERE kind='generate' AND ok=1 AND at>=?", ms),
-      monthRenders: n("SELECT COUNT(*) AS n FROM usage WHERE kind='render' AND ok=1 AND at>=?", ms),
+      monthRenders: n("SELECT COUNT(*) AS n FROM usage WHERE kind IN ('render','render_video') AND ok=1 AND at>=?", ms),
       monthFailures: n("SELECT COUNT(*) AS n FROM usage WHERE ok=0 AND at>=?", ms),
       avgGenerateCostUsd: n("SELECT COALESCE(AVG(cost_usd),0) AS n FROM usage WHERE kind='generate' AND ok=1 AND at>=?", now - 30 * DAY),
       runningJobs: [...jobs.values()].filter((j) => j.status === "running").length,
