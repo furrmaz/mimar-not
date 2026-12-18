@@ -15,6 +15,7 @@
 // Belediye imar yönetmelikleri ve plan notları farklı (daha ağır) kurallar getirebilir; maddeler bunu belirtir.
 import type { BuildingLayout, PlacedRoom } from "./layout";
 import { isParking } from "./layout";
+import { parkingFit } from "./zoning";
 import type { Program, Room } from "../shared/schema";
 import type { ApFloor } from "./blocks";
 
@@ -136,10 +137,17 @@ export function regulationChecks(program: Program, L: BuildingLayout): RegResult
     const detail = apartment ? `${dwellings} daire${shops.length ? ` + ${shops.length} dükkân` : ""}` : "konut";
     add({ rule: "otopark", severity: "uyari", ref: refO, text: `Otopark: ${detail} için en az ${parkingNeed} araç gerekir, programda ${parkingHave}. Parselde çözülemezse otopark bedeli ödenir; belediye yönetmeliği daha fazlasını isteyebilir.` });
   }
+  // açık otopark yerleri parsele sığıyor mu (2,50 × 5,00 m; girişin önü ve havuz boş)
+  if (L.parking.length && program.site?.width) {
+    const pf = parkingFit(program, L);
+    if (pf.unplaced > 0) add({ rule: "otopark-yer", severity: "uyari", ref: refO, text: `Açık otoparkta ${pf.unplaced} araç parsele sığmadı (${pf.stalls.length} park yeri çizildi; 2,50 × 5,00 m, giriş önü ve havuz boş bırakıldı). Kapalı otopark ya da bodrum garajı düşünün.` });
+    else passed.push("otopark-yer");
+  }
 
   // ---- Yangın kaçışı (BYKHY md. 48 konutlar)
   const refY = "Yangın Yön. md. 48";
-  if (!apartment || buildingHeight < 21.5) passed.push("kacis-ust");
+  if (!apartment || buildingHeight < 21.5 || (L.stair2 && buildingHeight <= 30.5)) passed.push("kacis-ust");
+  else if (L.stair2) add({ rule: "kacis-ust", severity: "uyari", ref: refY, text: `Yapı yüksekliği ≈ ${f2(buildingHeight)} m: planda iki kaçış merdiveni var (ikincisi yangın kapılı, korunumlu). ${buildingHeight > 51.5 ? "51,50 m üstünde ikisi de yangın güvenlik holü ve basınçlandırmalı olmalı, acil durum asansörü gerekir" : "30,50 m üstünde ikisi de korunumlu olmalı, biri yangın güvenlik holü ya da basınçlandırma ister"}; ana merdivene yangın kapısı ve basınçlandırma ekleyin.`, level: firstFloor.level, floor: firstFloor.name, at: stairAt });
   else {
     const lvl = buildingHeight > 51.5 ? "ikisi de yangın güvenlik holü ve basınçlandırmalı iki kaçış merdiveni ve acil durum asansörü"
       : buildingHeight > 30.5 ? "iki korunumlu kaçış merdiveni (biri yangın güvenlik holü ya da basınçlandırmalı)"

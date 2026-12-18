@@ -2,14 +2,14 @@
 // sahne X = plan x, sahne Y = yükseklik (z), sahne Z = plan y (ön cephe z=0, arka cephe z=D).
 import * as THREE from "three";
 import type { BuildingLayout, FloorLayout, Opening } from "./layout";
-import { ZONE_COLORS, near, siteLevels } from "./layout";
+import { ZONE_COLORS, commonStairs, near, siteLevels } from "./layout";
 import { furnishFloor } from "./furniture";
 import { applyInteriorPalette, furnitureMesh, lightMesh } from "./furniture3d";
 import { interiorStyle, lightingPlan, type InteriorPalette } from "./interior";
 import { DEFAULT_MATERIALS, normalizeFacade, type Facade, type Materials } from "../shared/schema";
 import { macroVariation, textureSet, texturedMaterial, worldUV } from "./materials3d";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { legacyStairInfo, stairGeom } from "./stair";
+import { legacyStairInfo, stairGeom, type StairInfo } from "./stair";
 import { floorRects, openingFacing, slabCells, unionCells } from "./massing";
 import type { Rect } from "./layout";
 import { structurePlan } from "./structure";
@@ -561,16 +561,14 @@ function addFloor(grp: THREE.Group, L: BuildingLayout, f: FloorLayout, cut: bool
   if (L.massing) {
     for (const c of grow(slabCells(L, f, !lowest), L.extWall / 2)) grp.add(box(c.w, L.slab, c.h, mats.slab, c.x + c.w / 2, z0 - L.slab / 2, c.y + c.h / 2, "Döşeme"));
   } else if (L.stair && !lowest) {
-    // merdiven boşluğu bırakılmış döşeme (boşluğun çevresinde dört parça)
-    const st = L.stair, e = L.extWall / 2, y = z0 - L.slab / 2;
-    const x0 = -e, x1 = L.W + e, y0 = -e, y1 = L.D + e;
-    const part = (ax: number, bx: number, ay: number, by: number) => {
-      if (bx - ax > 0.01 && by - ay > 0.01) grp.add(box(bx - ax, L.slab, by - ay, mats.slab, (ax + bx) / 2, y, (ay + by) / 2, "Döşeme"));
-    };
-    part(x0, x1, y0, Math.max(y0, st.y));
-    part(x0, x1, Math.min(y1, st.y + st.h), y1);
-    part(x0, Math.max(x0, st.x), st.y, st.y + st.h);
-    part(Math.min(x1, st.x + st.w), x1, st.y, st.y + st.h);
+    // merdiven boşlukları bırakılmış döşeme
+    // yalnız dış kenarlar duvar dış yüzüne uzar; boşluk kenarları olduğu gibi kalır
+    const e = L.extWall / 2;
+    for (const c of slabCells(L, f, true)) {
+      const x0 = near(c.x, 0) ? -e : c.x, x1 = near(c.x + c.w, L.W) ? L.W + e : c.x + c.w;
+      const y0 = near(c.y, 0) ? -e : c.y, y1 = near(c.y + c.h, L.D) ? L.D + e : c.y + c.h;
+      grp.add(box(x1 - x0, L.slab, y1 - y0, mats.slab, (x0 + x1) / 2, z0 - L.slab / 2, (y0 + y1) / 2, "Döşeme"));
+    }
   } else {
     grp.add(box(L.W + L.extWall, L.slab, L.D + L.extWall, mats.slab, L.W / 2, z0 - L.slab / 2, L.D / 2, "Döşeme"));
   }
@@ -653,8 +651,10 @@ function addFloor(grp: THREE.Group, L: BuildingLayout, f: FloorLayout, cut: bool
   // Açıklıkların denizlik altı / lento üstü + cam / kapı kanadı
   for (const o of f.openings) addOpening(grp, L, f, o, wallH, furnish);
   // Merdiven
-  if (L.stair && f !== L.floors[L.floors.length - 1]) addStair(grp, L, z0);
-  else if (L.stair) addStairRail(grp, L, z0);
+  for (const cs of commonStairs(L)) {
+    if (f !== L.floors[L.floors.length - 1]) addStair(grp, L, z0, cs.rect, cs.info);
+    else addStairRail(grp, z0, cs.rect, cs.info);
+  }
   // Balkon
   for (const o of f.outdoor) {
     const r = o.rect;
@@ -769,9 +769,8 @@ function addOpening(grp: THREE.Group, L: BuildingLayout, f: FloorLayout, o: Open
   }
 }
 
-function addStair(grp: THREE.Group, L: BuildingLayout, z0: number) {
-  const st = L.stair!;
-  const g = stairGeom(st, L.stairInfo ?? legacyStairInfo(st, L.H), L.H);
+function addStair(grp: THREE.Group, L: BuildingLayout, z0: number, st: Rect, info: StairInfo) {
+  const g = stairGeom(st, info, L.H);
   const T = 0.06;
   for (const f of g.flights) for (const s of f.steps) grp.add(box(s.rect.w, T, s.rect.h, mats.stair, s.rect.x + s.rect.w / 2, z0 + s.top - T / 2, s.rect.y + s.rect.h / 2));
   // sahanlık
@@ -780,9 +779,7 @@ function addStair(grp: THREE.Group, L: BuildingLayout, z0: number) {
   grp.add(box(Math.max(0.08, g.well.w), L.H * 0.9, Math.max(0.08, g.well.h), mats.inner, g.well.x + g.well.w / 2, z0 + L.H * 0.45, g.well.y + g.well.h / 2));
 }
 
-function addStairRail(grp: THREE.Group, L: BuildingLayout, z0: number) {
-  const st = L.stair!;
-  const info = L.stairInfo ?? legacyStairInfo(st, L.H);
+function addStairRail(grp: THREE.Group, z0: number, st: Rect, info: StairInfo) {
   // en üst katta merdiven boşluğunun hole bakan kenarında cam korkuluk
   // yalnız 1. kolun (aşağı inen boşluğun) önünde; 2. koldan kata çıkılır
   const fw = info.flightW;

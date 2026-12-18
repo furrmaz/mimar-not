@@ -178,15 +178,64 @@ export function zoningCheck(p: Program, L: BuildingLayout): ZoningResult {
 }
 
 /** Açık otopark yerleri: ön bahçede, binanın sağ kenarına hizalı 2.5 × 5 m park yerleri (arsa koordinatı, sokak y=0). */
-export function parkingStalls(p: Program, L: BuildingLayout, z = zoningCheck(p, L)) {
+export interface Stall { x: number; y: number; w: number; h: number; dir: "dik" | "paralel" | "yan" }
+/** Açık otopark yerleşimi (arsa koordinatı). Otopark Yön.: park yeri 2,50 × 5,00 m; yola paralel 2,30 × 6,00 m.
+ *  Önce ön bahçe (yola dik; derinlik yetmezse yola paralel), sonra yan bahçeler (yola dik, art arda).
+ *  Bina girişinin önünde 1,8 m yaya yolu boş kalır; havuz ve bina üstüne park yeri konmaz.
+ *  unplaced: parselde yer bulamayan araç sayısı. */
+export function parkingFit(p: Program, L: BuildingLayout, z = zoningCheck(p, L)): { stalls: Stall[]; unplaced: number } {
   const n = L.parking.reduce((s, k) => s + k.cars, 0);
-  if (!n) return [];
-  const sw = p.site.width;
-  const W = 2.5, Dp = 5;
-  const total = n * W;
-  const x0 = z.blocks ? Math.max(0.5, z.setbacks.side) : Math.max(0.5, Math.min(sw - total - 0.5, z.building.x + L.W - total));
-  const y0 = z.building.y >= Dp + 1 ? Math.max(0.3, (z.building.y - Dp) / 2) : 0.3;
-  return Array.from({ length: n }, (_, i) => ({ x: x0 + i * W, y: y0, w: W, h: Dp }));
+  if (!n) return { stalls: [], unplaced: 0 };
+  const sw = p.site.width, sd = p.site.depth, M = 0.3;
+  if (z.blocks) {
+    // çok bloklu sitede ön bahçe boyunca, yan çekme mesafesinden başlayarak
+    const x0 = Math.max(0.5, z.setbacks.side), cap = Math.max(0, Math.floor((sw - 2 * x0) / 2.5));
+    const k = Math.min(n, cap);
+    return { stalls: Array.from({ length: k }, (_, i) => ({ x: x0 + i * 2.5, y: M, w: 2.5, h: 5, dir: "dik" as const })), unplaced: n - k };
+  }
+  const b = z.building;
+  const minOutY = Math.min(0, ...L.floors.flatMap((f) => f.outdoor.map((o) => o.rect.y)));
+  const frontD = b.y + minOutY; // binanın (ön balkonlar dahil) önündeki derinlik
+  const ew = entranceWalk(L, z);
+  const walk = ew ? [ew.x, ew.x + ew.w] : null;
+  const pool = sitePool(p, L, z);
+  const blocked: { x: number; y: number; w: number; h: number }[] = [{ x: b.x - 0.3, y: b.y + minOutY, w: L.W + 0.6, h: L.D - minOutY + 0.3 }];
+  if (pool) blocked.push({ x: pool.x - 1.2, y: pool.y - 1.2, w: pool.w + 2.4, h: pool.h + 2.4 });
+  const free = (r: { x: number; y: number; w: number; h: number }) => r.x >= M - 1e-6 && r.x + r.w <= sw - M + 1e-6 && r.y >= -1e-6 && r.y + r.h <= sd - M + 1e-6
+    && !blocked.some((q) => r.x < q.x + q.w && r.x + r.w > q.x && r.y < q.y + q.h && r.y + r.h > q.y)
+    && !(walk && r.y < b.y && r.x < walk[1] && r.x + r.w > walk[0]);
+  const stalls: Stall[] = [];
+  const place = (r: Stall) => { if (stalls.length < n && free(r)) { stalls.push(r); blocked.push(r); return true; } return false; };
+  // ön bahçe: sağdan sola (giriş genellikle solda)
+  // (park yeri parsel sınırından başlar: araç doğrudan yoldan girer)
+  if (frontD >= 5 - 1e-6) {
+    for (let x = sw - M - 2.5; x >= M - 1e-6 && stalls.length < n; x -= 2.5) if (!place({ x, y: 0, w: 2.5, h: 5, dir: "dik" })) x += 2.5 - 0.5;
+  } else if (frontD >= 2.3 + 0.3) {
+    for (let x = sw - M - 6; x >= M - 1e-6 && stalls.length < n; x -= 6) if (!place({ x, y: 0, w: 6, h: 2.3, dir: "paralel" })) x += 6 - 0.5;
+  }
+  // yan bahçeler: yola dik, art arda (sıralı park)
+  // (yoldan kesintisiz erişim: ilk dolu yerden sonra durur, en çok 3 araç art arda)
+  for (const x of [sw - M - 2.5, M]) {
+    for (let y = 0, k = 0; y + 5 <= sd - M && stalls.length < n && k < 3; y += 5, k++) {
+      if (!place({ x, y, w: 2.5, h: 5, dir: "yan" })) break;
+    }
+  }
+  return { stalls, unplaced: n - stalls.length };
+}
+
+/** Sokaktan bina girişine yaya yolu (arsa koordinatı, 1,8 m); giriş ön cephede değilse null. */
+export function entranceWalk(L: BuildingLayout, z: ZoningResult): { x: number; y: number; w: number; h: number } | null {
+  if (z.blocks) return null;
+  const g = L.floors.find((f) => f.z >= -0.01) ?? L.floors[0];
+  const ent = g?.openings.find((o) => o.kind === "entrance" && o.orient === "h" && Math.abs(o.line) < 0.05);
+  if (!ent) return null;
+  const minOutY = Math.min(0, ...L.floors.flatMap((f) => f.outdoor.filter((o) => o.rect.x < ent.center + 0.9 && o.rect.x + o.rect.w > ent.center - 0.9).map((o) => o.rect.y)));
+  const h = z.building.y + minOutY;
+  return h > 0.2 ? { x: z.building.x + ent.center - 0.9, y: 0, w: 1.8, h } : null;
+}
+
+export function parkingStalls(p: Program, L: BuildingLayout, z = zoningCheck(p, L)): Stall[] {
+  return parkingFit(p, L, z).stalls;
 }
 
 /** Havuz: arka bahçede (sığmazsa yan bahçede), arsa koordinatında; veranda payı 1,2 m. Havuz yoksa null. */

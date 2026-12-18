@@ -1,6 +1,7 @@
-// Yerleşim denetimi ortak kuralları (check-layouts.ts ve test-real-notes.ts kullanır).
-import type { BuildingLayout, FloorLayout, PlacedRoom } from "../src/geometry/layout";
-import { openingFacing } from "../src/geometry/massing";
+// Yerleşim denetimi ortak kuralları: çakışma, taşma, erişim, ıslak hacimden geçiş.
+// Yerleşim motoru en iyi plan aramasında bunu kullanır; check-layouts.ts ve test-real-notes.ts de.
+import type { BuildingLayout, FloorLayout, PlacedRoom } from "./layout";
+import { openingFacing } from "./massing";
 
 export const EPS = 0.02;
 const inter = (a: PlacedRoom["rect"], b: PlacedRoom["rect"]) =>

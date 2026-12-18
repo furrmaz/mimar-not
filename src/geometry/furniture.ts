@@ -232,10 +232,20 @@ export function furnishRoom(r: PlacedRoom, back: Side4 = defaultBack(r)): Cand[]
       // eviye – hazırlık – ocak – uç tezgâh (ocak sağda, 30–40 cm uç)
       const hobU = end - 0.35 - 0.6;
       const sinkU = Math.max(s0, Math.min(hobU - 0.9 - 0.8, hobU - 0.6 - 0.8));
-      put("sink", sinkU, 0.1, 0.8, 0.45);
-      put("hob", Math.max(sinkU + 0.8 + 0.3, hobU), 0.1, 0.6, 0.5);
-      if (fridgeBack) put("fridge", W - 0.75, 0.05, 0.7, 0.7);
-      else put("fridge", 0.05, 0.75, 0.7, 0.7, "left", slots("fridge", 0.7, 0.7, ["left", "right"]));
+      const hobAt = Math.max(sinkU + 0.8 + 0.3, hobU);
+      if (hobAt - (sinkU + 0.8) < 0.55 && H >= 2.6 && W >= 2.3) {
+        // dar mutfak: eviye ile ocak arasında 60 cm hazırlık tezgâhı kalmıyor → L tezgâh:
+        // eviye arka duvarda köşeden sonra, buzdolabı arka duvarın ucunda, ocak yan duvarda köşeden 60 cm sonra
+        if (!side) put("counter", 0.05, 0.7, 0.6, Math.min(1.25, H - 1.6 - 0.7) + 0.6, "left");
+        put("sink", 0.7, 0.1, 0.8, 0.45);
+        put("fridge", W - 0.75, 0.05, 0.7, 0.7, "same", slots("fridge", 0.7, 0.7, ["same", "right", "rev"]));
+        put("hob", 0.1, 1.25, 0.5, 0.6, "left");
+      } else {
+        put("sink", sinkU, 0.1, 0.8, 0.45);
+        put("hob", hobAt, 0.1, 0.6, 0.5);
+        if (fridgeBack) put("fridge", W - 0.75, 0.05, 0.7, 0.7);
+        else put("fridge", 0.05, 0.75, 0.7, 0.7, "left", slots("fridge", 0.7, 0.7, ["left", "right"]));
+      }
       if (area > 13 && W > 3.2 && H > 3.5) put("island", cu(1.8), 1.55, 1.8, 0.9);
       else if (area > 10 && H > 3.2) {
         put("table", cu(1.2), H - 1.7, 1.2, 0.8);

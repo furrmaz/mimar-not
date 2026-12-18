@@ -8,6 +8,8 @@ import type { ApFloor, UnitSlot } from "./blocks";
 import { commonStairLength, legacyStairInfo, stairCalc, type StairInfo } from "./stair";
 import { applyMassing, effectiveMassing, type CarvedKind, type MassFeature, type OpenEdge, type Side } from "./massing";
 import { furnitureKey, roomSig, type Furniture } from "./furniture";
+import { layoutFit } from "./planfit";
+import { floorProblems } from "./layoutcheck";
 
 export interface Rect {
   x: number;
@@ -113,6 +115,9 @@ export interface BuildingLayout {
   lotBelowRoad?: number;
   /** Merdiven hesabı ve yönü (yoksa eski hol bandı merdiveni) */
   stairInfo?: StairInfo;
+  /** İkinci (korunumlu) kaçış merdiveni: yapı yüksekliği 21,50 m'yi aşan apartmanlarda çekirdeğin öbür ucunda */
+  stair2?: Rect | null;
+  stair2Info?: StairInfo;
   /** Uygulanan kütle artikülasyonu (yoksa sade dikdörtgen kutu) */
   massing?: { features: MassFeature[]; notes: string[] };
 }
@@ -222,21 +227,81 @@ export function siteLevels(L: Pick<BuildingLayout, "floors" | "lotBelowRoad">) {
 }
 
 function buildLayoutInner(program: Program, design: DesignOptions): BuildingLayout {
-  if (program.floors.some((f) => (f as ApFloor).units?.length)) return apartmentLayout(program, design);
+  if (program.floors.some((f) => (f as ApFloor).units?.length)) {
+    // ikinci kaçış merdiveni çekirdeğin ucunda bir dairenin kapısını kapatıyorsa asansörün yanına alınır
+    let L = apartmentLayout(program, design, "end");
+    if (L.stair2 && (L as { doorBlocked?: boolean }).doorBlocked) L = apartmentLayout(program, design, "inner");
+    delete (L as { doorBlocked?: boolean }).doorBlocked;
+    return L;
+  }
   if (!(design as UnitDesign).unitMode) {
-    const L = houseLayout(program, design);
-    if (L) {
-      const spec = effectiveMassing(program, design);
-      if (spec.features.length) {
-        const r = applyMassing(L, program, spec, { ext: EXT, int: INT, groundLevel: groundLevelOf(program), cutWalls: cutWallLines, subtract: subtractOpenings });
-        if (!L.massing && r.notes.length) L.massing = { features: [], notes: r.notes };
-      }
-      return L;
-    }
+    const L = bestHouseLayout(program, design);
+    if (L) return L;
   }
   const L = legacyLayout(program, design);
   if (L.stair) L.stairInfo = legacyStairInfo(L.stair, L.H);
   return L;
+}
+
+/** Konut yerleşimi: iç ayarları (ön bant derinliği, boydan boya salon, oda bantları) deneyip şerit / dar oda,
+ *  alan sapması ve mutfak–yemek kopukluğu cezası en düşük planı seçer. Kütle artikülasyonu her adayda uygulanır;
+ *  erişim / çakışma denetiminde tabandan kötü olan aday seçilmez. Mimar sütun sınırlarını ya da ön bant
+ *  derinliğini elle ayarladıysa arama yapılmaz (onun planı korunur). */
+function bestHouseLayout(program: Program, design: DesignOptions): BuildingLayout | null {
+  const spec = effectiveMassing(program, design);
+  const gl = groundLevelOf(program);
+  const build = (k: HouseKnobs) => {
+    const L = houseLayout(program, design, k);
+    if (L && spec.features.length) {
+      const r = applyMassing(L, program, spec, { ext: EXT, int: INT, groundLevel: gl, cutWalls: cutWallLines, subtract: subtractOpenings });
+      if (!L.massing && r.notes.length) L.massing = { features: [], notes: r.notes };
+    }
+    return L;
+  };
+  const problems = (L: BuildingLayout) => L.floors.reduce((s, f) => s + floorProblems(L, f, gl).length, 0);
+  const base = build({});
+  if (!base || design.frontDepth != null || Object.keys(design.cols ?? {}).length) return base;
+  let best = base, bestKnobs: HouseKnobs = {}, bestCost = layoutFit(base);
+  if (bestCost < 0.5) return base;
+  const baseProblems = problems(base);
+  const tryK = (k: HouseKnobs) => {
+    const L = build(k);
+    if (!L) return false;
+    const c = layoutFit(L);
+    // küçük farklar için tabandaki (alışılmış) plan korunur
+    if (c < bestCost - 0.5 && problems(L) <= baseProblems) { best = L; bestKnobs = k; bestCost = c; return true; }
+    return false;
+  };
+  for (const noEnd of [false, true]) for (const shareBias of [0, -0.12, -0.06, 0.06, 0.12]) if (noEnd || shareBias) tryK({ noEnd, shareBias });
+  // oda taşımaları: her turda en çok iyileştiren tek taşıma
+  for (let round = 0; round < 3 && bestCost >= 0.5; round++) {
+    const k0 = bestKnobs, from = best;
+    let improved = false;
+    from.floors.forEach((f, i) => {
+      for (const r of f.rooms) {
+        if (r.band === "hall" || r.type === "merdiven" || r.type === "koridor" || r.name.startsWith("__") || r.type === "antre" || r.type === "garaj") continue;
+        if (!program.floors[i]?.rooms.some((q) => q.name === r.name)) continue;
+        const moves = { ...(k0.moves ?? {}) };
+        moves[i] = [...(moves[i] ?? []), r.name];
+        if (tryK({ ...k0, moves })) improved = true;
+      }
+    });
+    if (!improved) break;
+  }
+  // bant dizilişini ters çevirme (ıslak hacimler üst üste, salon–mutfak komşuluğu)
+  for (let round = 0; round < 2 && bestCost >= 0.5; round++) {
+    const k0 = bestKnobs;
+    let improved = false;
+    program.floors.forEach((_, i) => {
+      for (const b of ["front", "back"] as const) {
+        const cur = k0.flipBands?.[i] ?? [];
+        const next = cur.includes(b) ? cur.filter((x) => x !== b) : [...cur, b];
+        if (tryK({ ...k0, flipBands: { ...(k0.flipBands ?? {}), [i]: next } })) improved = true;
+      }
+    });
+    if (!improved) break;
+  }
+  return best;
 }
 
 function legacyLayout(program: Program, design: DesignOptions): BuildingLayout {
@@ -355,6 +420,14 @@ interface Assignment {
 const sumArea = (a: Room[]) => a.reduce((s, r) => s + r.area, 0);
 
 /** Odaları ön/arka banda dağıtır. */
+/** Ortak merdivenler (ana merdiven + varsa ikinci kaçış merdiveni) ve hesapları */
+export function commonStairs(L: Pick<BuildingLayout, "stair" | "stairInfo" | "stair2" | "stair2Info" | "H">): { rect: Rect; info: StairInfo }[] {
+  const out: { rect: Rect; info: StairInfo }[] = [];
+  if (L.stair) out.push({ rect: L.stair, info: L.stairInfo ?? legacyStairInfo(L.stair, L.H) });
+  if (L.stair2) out.push({ rect: L.stair2, info: L.stair2Info ?? { ...legacyStairInfo(L.stair2, L.H), sign: 1 } });
+  return out;
+}
+
 export function hasRoom(rooms: { name: string }[], name: string) {
   return rooms.some((r) => sameName(r.name, name));
 }
@@ -1217,7 +1290,7 @@ interface SlotInfo { unit: UnitSlot; xf: SlotXf; local: FloorLayout[]; localStai
 
 const isOutdoorRoom = (r: Room) => r.zone === "dis" || r.type === "balkon" || r.type === "teras";
 
-function apartmentLayout(program: Program, design: DesignOptions): BuildingLayout {
+function apartmentLayout(program: Program, design: DesignOptions, stair2At: "end" | "inner" = "end"): BuildingLayout {
   const variant = design.variant ?? 0;
   const W = round2(program.footprint.width);
   const D = round2(program.footprint.depth);
@@ -1232,8 +1305,11 @@ function apartmentLayout(program: Program, design: DesignOptions): BuildingLayou
   const maxRiser = elevW ? 0.18 : 0.16;
   const stairW = round2(Math.min(Math.max(4.2, commonStairLength(H, maxRiser)), Math.max(commonStairLength(H, maxRiser), W * 0.16)));
   // Asansörlü çekirdek: merdiven önünde sahanlık, asansör sahanlığa açılır, arkasından geçiş
-  const coreH = elevW ? CORE_H_ELEV : CORE_H;
   const coreStart = elevW ? stairW + LOBBY + elevW : stairW;
+  // Yangın Yön. md. 48: yapı yüksekliği 21,50 m'yi aşan konutta en az iki kaçış merdiveni (biri korunumlu).
+  // İkinci merdiven çekirdeğin sağ ucunda, yangın kapılı duvarlarla ayrılır; önünden geçen kaçış holü girişe uzanır.
+  const needSecond = floorsIn.length * H > 21.5 && W >= coreStart + 1.5 + stairW;
+  const coreH = needSecond ? round2(Math.max(elevW ? CORE_H_ELEV : CORE_H, ESC_HALL + CORE_H)) : elevW ? CORE_H_ELEV : CORE_H;
 
   // Daireleri ön/arka banda böl (sayı farkı en çok 1, alan dengeli); ortak mekânlar ayrı bir "daire" gibi
   const slotsOf = (f: ApFloor): UnitSlot[] => {
@@ -1263,6 +1339,11 @@ function apartmentLayout(program: Program, design: DesignOptions): BuildingLayou
   if (design.frontDepth != null) frontDepth = round2(Math.min(D - coreH - 4, Math.max(4, design.frontDepth)));
   const hallBand = { y: frontDepth, h: coreH };
   const stair: Rect = { x: 0, y: hallBand.y, w: stairW, h: coreH };
+  const stair2: Rect | null = needSecond ? { x: round2(stair2At === "end" ? W - stairW : coreStart), y: round2(hallBand.y + ESC_HALL), w: stairW, h: round2(coreH - ESC_HALL) } : null;
+  // arka banttaki daire kapıları kaçış merdivenine açılamaz
+  const doorMaxX = W - 0.7 - (stair2 && stair2At === "end" ? stairW : 0);
+  const doorMinX = coreStart + 0.7 + (stair2 && stair2At === "inner" ? stairW : 0);
+  let doorBlocked = false;
   const elevator: Rect | null = elevW ? { x: stairW + LOBBY, y: hallBand.y, w: elevW, h: ELEV_D } : null;
   const groundLevel = floorsIn.find((f) => f.level >= 0)?.level ?? floorsIn[0].level;
   const slotsByLevel = new Map<number, SlotInfo[]>();
@@ -1286,6 +1367,7 @@ function apartmentLayout(program: Program, design: DesignOptions): BuildingLayou
       const rooms = f.rooms.filter((r) => !isSiteItem(r));
       const fl = layoutFloor(f.level, f.name, assignBands(rooms, { flip: variant === 1, reverse: variant === 2 }), { W, D, hallBand, stair, isGround: f.level === groundLevel, H, cols: {} });
       if (elevator) addElevator(fl, elevator, id);
+      if (stair2) addEscapeStair(fl, stair2, id, f.level === groundLevel);
       fl.cols = [];
       return fl;
     }
@@ -1320,7 +1402,7 @@ function apartmentLayout(program: Program, design: DesignOptions): BuildingLayou
         let x = 0;
         list.forEach((u, k) => {
           const bw = k === list.length - 1 ? round2(W - x) : round2(widths[k]);
-          const info = layoutSlot(program, u, { bx: x, by, bw, bh, side, mirror: false }, variant, coreStart, W);
+          const info = layoutSlot(program, u, { bx: x, by, bw, bh, side, mirror: false }, variant, side === "back" ? doorMinX - 0.7 : coreStart, W, side === "back" ? doorMaxX : W - 0.7);
           infos.push(info);
           x = round2(x + bw);
         });
@@ -1370,7 +1452,9 @@ function apartmentLayout(program: Program, design: DesignOptions): BuildingLayou
         if (target) {
           const lc = target.rect.x + target.rect.w / 2;
           const lineY = xf.side === "front" ? hallBand.y : hallBand.y + hallBand.h;
-          const cx = Math.min(xf.bx + xf.bw - 0.7, Math.max(xf.bx + 0.7, Math.min(W - 0.7, Math.max(coreStart + 0.7, T.x(lc)))));
+          const lo = xf.side === "back" ? doorMinX : coreStart + 0.7, hi = xf.side === "back" ? doorMaxX : W - 0.7;
+          if (stair2 && xf.side === "back" && (T.x(lc) > hi + 0.3 || T.x(lc) < lo - 0.3)) doorBlocked = true;
+          const cx = Math.min(xf.bx + xf.bw - 0.7, Math.max(xf.bx + 0.7, Math.min(hi, Math.max(lo, T.x(lc)))));
           openings.push({ id: id("dk"), kind: "door", orient: "h", line: lineY, center: round2(cx), width: 1.0, sill: 0, head: 2.1, exterior: false, swing: xf.side === "front" ? -1 : 1 });
         }
       }
@@ -1441,7 +1525,9 @@ function apartmentLayout(program: Program, design: DesignOptions): BuildingLayou
       );
     }
     const walls = subtractOpenings(wallLines, openings);
-    return { level: f.level, name: f.name, z: f.level * H, rooms: placed, openings, walls, wallLines, outdoor, cols: [], units, stairs };
+    const out: FloorLayout = { level: f.level, name: f.name, z: f.level * H, rooms: placed, openings, walls, wallLines, outdoor, cols: [], units, stairs };
+    if (stair2) addEscapeStair(out, stair2, id, isGround);
+    return out;
   });
 
   const cutX = pickCut(floors, W, coreStart);
@@ -1450,24 +1536,32 @@ function apartmentLayout(program: Program, design: DesignOptions): BuildingLayou
     W, D, H, slab: SLAB, extWall: EXT, intWall: INT, roof: program.roof, stair, hallBand,
     floors, cutX, totalHeight: (topFloor + 1) * H, roofHeight: program.roof === "duz" ? 0.9 : round2(Math.min(W, D) * 0.5 * 0.4 + 0.3),
     variant, parking, elevator, apartment: true, stairInfo: legacyStairInfo(stair, H, { maxRiser, minLanding: 1.2 }),
+    ...(stair2 ? { stair2, stair2Info: { ...legacyStairInfo(stair2, H, { maxRiser, minLanding: 1.2 }), sign: 1 as const }, doorBlocked } : {}),
     ...(ckOk && insetOf(topLevelIn) > 0 ? { massing: { features: ["cekme_kat"] as MassFeature[], notes: [] } }
       : wantCk ? { massing: { features: [] as MassFeature[], notes: [splits.has(topLevelIn) ? "Çekme kat düz çatılı, en az iki katlı ve yeterince derin bloklarda uygulanır." : "Çekme kat: en üst kat dubleks üst katı olduğu için uygulanmadı; en üst katı ayrı dairelerle programlayın."] } } : {}),
   };
 }
 
 /** Bir daireyi yerel koordinatlarda çözer: yerel y = 0 cephe, y = derinlik çekirdek tarafı. */
-function layoutSlot(program: Program, unit: UnitSlot, xf: SlotXf, variant: number, coreStart: number, W: number): SlotInfo {
+function layoutSlot(program: Program, unit: UnitSlot, xf: SlotXf, variant: number, coreStart: number, W: number, maxX = W - 0.7): SlotInfo {
   const fl: Program["floors"] = [{ level: 0, name: "a", rooms: unit.rooms.filter((r) => !isOutdoorRoom(r) && !isSiteItem(r)) }];
   if (unit.part === "lower" && unit.upperRooms?.length) fl.push({ level: 1, name: "b", rooms: unit.upperRooms.filter((r) => !isOutdoorRoom(r)) });
   if (!fl[0].rooms.length) fl[0].rooms = [{ name: "Boş Alan", type: "diger", zone: "servis", area: xf.bw * xf.bh, note: "" }];
   const mini: Program = { ...program, footprint: { width: xf.bw, depth: xf.bh }, floors: fl, adjacencies: [], blocks: [], unitTypes: [] };
-  const L = buildLayout(mini, { variant, unitMode: true } as UnitDesign);
-  // Daire kapısı (antre) kat holüne düşecek şekilde aynala; kenar dairede salon köşeye gelsin
-  const ant = L.floors[0].rooms.find((r) => r.type === "antre" && near(r.rect.y + r.rect.h, xf.bh));
-  const lc = ant ? ant.rect.x + ant.rect.w / 2 : xf.bw / 2;
-  const ok = (m: boolean) => { const x = slotTransform({ ...xf, mirror: m }).x(lc); return x > coreStart + 0.7 && x < W - 0.7; };
+  // Daire kapısı (antre) kat holüne düşecek şekilde aynala; kenar dairede salon köşeye gelsin.
+  // Kapı kat holüne düşmüyorsa (ör. ikinci kaçış merdiveni önünde) öbür oda dizilişleri denenir.
+  let L = buildLayout(mini, { variant, unitMode: true } as UnitDesign);
   let mirror = near(xf.bx + xf.bw, W) && !near(xf.bx, 0);
-  if (!ok(mirror) && ok(!mirror)) mirror = !mirror;
+  for (const v of [variant, ...[0, 1, 2].filter((q) => q !== variant)]) {
+    const Lv = v === variant ? L : buildLayout(mini, { variant: v, unitMode: true } as UnitDesign);
+    const ant = Lv.floors[0].rooms.find((r) => r.type === "antre" && near(r.rect.y + r.rect.h, xf.bh));
+    const lc = ant ? ant.rect.x + ant.rect.w / 2 : xf.bw / 2;
+    const ok = (m: boolean) => { const x = slotTransform({ ...xf, mirror: m }).x(lc); return x > coreStart + 0.7 && x < maxX; };
+    let m = near(xf.bx + xf.bw, W) && !near(xf.bx, 0);
+    if (!ok(m) && ok(!m)) m = !m;
+    if (v === variant) mirror = m;
+    if (ok(m)) { L = Lv; mirror = m; break; }
+  }
   return { unit, xf: { ...xf, mirror }, local: L.floors, localStair: L.stair, localHall: L.hallBand };
 }
 
@@ -1499,6 +1593,39 @@ function splitCoreForElevator(fl: FloorLayout, el: Rect, id: (p: string) => stri
   }
   fl.rooms.push({ id: id("asn"), name: "Asansör", type: "diger", zone: "sirkulasyon", requestedArea: 0, rect: { ...el }, band: "hall" });
   fl.openings.push({ id: id("ak"), kind: "door", orient: "v", line: el.x, center: round2(el.y + el.h / 2), width: 0.9, sill: 0, head: 2.1, exterior: false, swing: -1 });
+}
+
+/** Kaçış merdiveninin önündeki hol şeridi (girişe kadar) */
+const ESC_HALL = 1.4;
+
+/** İkinci kaçış merdiveni: kat holünü kısaltır, önüne kaçış holü, yangın kapısı ve çevresine yangın duvarı ekler;
+ *  giriş katında bina girişi kaçış holüne alınır (merdivenden doğrudan dışarı çıkılır). */
+function addEscapeStair(fl: FloorLayout, st: Rect, id: (p: string) => string, isGround: boolean) {
+  for (const r of [...fl.rooms]) {
+    if (r.band !== "hall" || r.unit || r.type === "merdiven" || r.name === "Asansör") continue;
+    const x1 = r.rect.x + r.rect.w, s1 = st.x + st.w;
+    if (x1 <= st.x + 0.01 || r.rect.x >= s1 - 0.01) continue;
+    // merdivenin sağında kalan parça ayrı hol olur (kaçış holüyle bağlı)
+    if (x1 > s1 + 0.5) fl.rooms.push({ ...r, id: id("hl"), name: r.rect.x < st.x - 0.5 ? "Hol" : r.name, requestedArea: 0, rect: { ...r.rect, x: s1, w: round2(x1 - s1) } });
+    if (r.rect.x < st.x - 0.5) r.rect = { ...r.rect, w: round2(st.x - r.rect.x) };
+    else fl.rooms.splice(fl.rooms.indexOf(r), 1);
+  }
+  const corridor: Rect = { x: st.x, y: round2(st.y - ESC_HALL), w: st.w, h: ESC_HALL };
+  fl.rooms.push(
+    { id: id("kh"), name: "Kaçış Holü", type: "hol", zone: "sirkulasyon", requestedArea: 0, rect: corridor, band: "hall" },
+    { id: id("km"), name: "Kaçış Merdiveni", type: "merdiven", zone: "sirkulasyon", requestedArea: 0, rect: { ...st }, band: "hall" },
+  );
+  // yangın kapısı (EI 60, kaçış yönünde merdivene açılır)
+  fl.openings.push({ id: id("yk"), kind: "door", orient: "h", line: st.y, center: round2(st.x + Math.min(st.w - 0.6, 1.0)), width: 1.0, sill: 0, head: 2.1, exterior: false, swing: 1 });
+  if (isGround) {
+    const ent = fl.openings.find((o) => o.kind === "entrance" && o.orient === "v" && near(o.line, st.x + st.w));
+    if (ent) { ent.center = round2(corridor.y + corridor.h / 2); ent.width = round2(Math.min(ent.width, corridor.h - 0.2)); }
+  }
+  const extra = buildWallLines([{ ...fl.rooms[0], rect: st }], 1e9, 1e9).map((w) => ({ ...w, exterior: false, thickness: 0.2 }))
+    .filter((w) => !(w.orient === "v" && (near(w.line, 0) || near(w.line, fl.wallLines.reduce((m, q) => Math.max(m, q.orient === "v" ? q.line : 0), 0)))));
+  // kaçış holü ile kat holü arasında duvar yok
+  fl.wallLines = [...fl.wallLines.filter((w) => !(w.orient === "v" && near(w.line, st.x) && w.a < st.y - 0.01 && !w.exterior && w.b > corridor.y + 0.01 && w.a < corridor.y + corridor.h)), ...extra];
+  fl.walls = subtractOpenings(fl.wallLines, fl.openings);
 }
 
 function addElevator(fl: FloorLayout, el: Rect, id: (p: string) => string) {
@@ -1535,7 +1662,19 @@ const CORRIDOR = 1.25;
 export const POCKET = { court: "__avlu__", terrace: "__teras__", gallery: "__galeri__" } as const;
 export const isPocket = (r: { name: string }) => r.name.startsWith("__");
 
-function houseLayout(program: Program, design: DesignOptions): BuildingLayout | null {
+/** Yerleşim motorunun iç ayarları: en iyi planı bulmak için denenir (mimarın ayarı değildir). */
+export interface HouseKnobs {
+  /** ön bant payına eklenen (−0.15 … +0.15) */
+  shareBias?: number;
+  /** boydan boya uç salon kullanılmasın */
+  noEnd?: boolean;
+  /** kat sırası → öbür banda taşınacak oda adları */
+  moves?: Record<number, string[]>;
+  /** kat sırası → oda dizilişi ters çevrilecek bantlar (ıslak hacimleri alt kattakilerin üstüne getirmek için) */
+  flipBands?: Record<number, ("front" | "back")[]>;
+}
+
+function houseLayout(program: Program, design: DesignOptions, knobs: HouseKnobs = {}): BuildingLayout | null {
   const variant = design.variant ?? 0;
   const mspec = effectiveMassing(program, design);
   const flatRoof = program.roof === "duz";
@@ -1571,7 +1710,7 @@ function houseLayout(program: Program, design: DesignOptions): BuildingLayout | 
 
   // Boydan boya uç mekân (salon): kat alanından payı oranında genişlik
   const ends = assignments.map((a) => {
-    if (wantCourt) return null; // köşe oyuğu sağ uçta; boydan boya salon yerine bantlar köşeye kadar uzanır
+    if (wantCourt || knobs.noEnd) return null; // köşe oyuğu sağ uçta; boydan boya salon yerine bantlar köşeye kadar uzanır
     const all = [...a.front, ...a.back];
     if (all.length < 4) return null;
     const cand = all.filter((r) => r.type === "salon").sort((p, q) => q.area - p.area)[0];
@@ -1602,6 +1741,22 @@ function houseLayout(program: Program, design: DesignOptions): BuildingLayout | 
   });
   // Bantları dengele: arka banda merdiven de yazılır; ağır banttan hafife, en çok iyileştiren odayı taşı
   assignments.forEach((a) => { rebalance(a, sc ? stairArea : 0, adj); orderSuite(a); });
+  // denenen oda taşımaları (en iyi plan araması)
+  if (knobs.moves) assignments.forEach((a, i) => {
+    for (const name of knobs.moves![i] ?? []) {
+      const inF = a.front.findIndex((r) => r.name === name);
+      const [from, to] = inF >= 0 ? [a.front, a.back] : [a.back, a.front];
+      const k = inF >= 0 ? inF : a.back.findIndex((r) => r.name === name);
+      if (k < 0 || from.length < 2) continue;
+      const [r] = from.splice(k, 1);
+      const tail = to.length && (to[to.length - 1].type === "mutfak" || to[to.length - 1].type === "yemek") ? to.length - 1 : to.length;
+      to.splice(tail, 0, r);
+    }
+    orderSuite(a);
+  });
+  if (knobs.flipBands) assignments.forEach((a, i) => {
+    for (const b of knobs.flipBands![i] ?? []) (b === "front" ? a.front : a.back).reverse();
+  });
 
   // Ön bant derinliği: katların alan paylarından (merdiven arka banda yazılır)
   const shares = assignments
@@ -1610,7 +1765,7 @@ function houseLayout(program: Program, design: DesignOptions): BuildingLayout | 
     .map((s) => s.f / (s.f + s.b));
   const share = shares.length ? shares.reduce((s, v) => s + v, 0) / shares.length : 0.5;
   const avail = D - hallDepth;
-  let frontDepth = round2(avail * Math.min(0.62, Math.max(0.38, share)));
+  let frontDepth = round2(avail * Math.min(0.7, Math.max(0.3, Math.min(0.62, Math.max(0.38, share)) + (knobs.shareBias ?? 0))));
   if (design.frontDepth != null) frontDepth = round2(Math.min(avail - 2.4, Math.max(2.4, design.frontDepth)));
   let stairBand: "front" | "back" = "back";
   if (sc) {
