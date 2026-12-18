@@ -18,8 +18,8 @@ export interface Plan {
 
 export const DEFAULT_PLANS: Plan[] = [
   { id: "baslangic", label: "Başlangıç", priceTry: 3500, generate: 25, render: 10, features: ["Ayda 25 proje üretimi / düzeltme", "Ayda 10 gerçekçi render", "Tüm çizimler, DXF, IFC, PDF", "Windows, Android ve web"] },
-  { id: "profesyonel", label: "Profesyonel", priceTry: 7500, generate: 80, render: 40, highlight: true, features: ["Ayda 80 proje üretimi / düzeltme", "Ayda 40 gerçekçi render", "Çok bloklu site projeleri", "3 kişilik ekip, ortak projeler", "Öncelikli destek"], seats: 3 },
-  { id: "ofis", label: "Ofis", priceTry: 12000, generate: 250, render: 120, features: ["Ayda 250 proje üretimi / düzeltme", "Ayda 120 gerçekçi render", "10 kişilik ofis ekibi, sürüm karşılaştırma", "Aynı hesapla birden çok cihaz", "Telefonla destek"], seats: 10 },
+  { id: "profesyonel", label: "Profesyonel", priceTry: 7500, generate: 80, render: 40, highlight: true, features: ["Ayda 80 proje üretimi / düzeltme", "Ayda 40 gerçekçi render", "Fotogerçekçi (render'lı) tanıtım videosu", "Çok bloklu site projeleri", "3 kişilik ekip, ortak projeler", "Öncelikli destek"], seats: 3 },
+  { id: "ofis", label: "Ofis", priceTry: 12000, generate: 250, render: 120, features: ["Ayda 250 proje üretimi / düzeltme", "Ayda 120 gerçekçi render", "Fotogerçekçi (render'lı) tanıtım videosu", "10 kişilik ofis ekibi, sürüm karşılaştırma", "Aynı hesapla birden çok cihaz", "Telefonla destek"], seats: 10 },
 ];
 
 export const TRIAL = { days: 7, generate: 3, render: 2 };
@@ -119,7 +119,7 @@ export function entitlement(db: DB, u: UserRow, plans: Plan[], now = Date.now())
     status = "expired"; periodStart = now; periodEnd = now; until = u.plan_until ?? u.trial_until;
   }
   const row = db
-    .prepare("SELECT SUM(kind='generate') AS g, SUM(kind='render') AS r FROM usage WHERE user_id=? AND ok=1 AND at>=? AND at<?")
+    .prepare("SELECT SUM(kind='generate') AS g, SUM(CASE WHEN kind='render' THEN 1 WHEN kind='render_video' THEN MAX(input_tokens,1) ELSE 0 END) AS r FROM usage WHERE user_id=? AND ok=1 AND at>=? AND at<?")
     .get(u.id, periodStart, Math.max(periodEnd, now + 1)) as { g: number | null; r: number | null };
   return { status, plan, periodStart, periodEnd, until, limits, used: { generate: row.g ?? 0, render: row.r ?? 0 }, ...frozen };
 }

@@ -5,6 +5,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { generateWithClaude, GenerateError, DEFAULT_MODEL } from "../src/shared/generate";
 import { renderWithHiggsfield, type HiggsfieldKeys } from "../src/shared/render";
 import { writeRenderPrompt } from "../src/shared/renderprompt";
+import { renderVideoWithHiggsfield } from "../src/shared/videorender";
 import { transcribeAudio, SttError, STT_MAX_BYTES, type SttKeys } from "../src/shared/stt";
 
 export interface AppOptions {
@@ -65,6 +66,28 @@ export function createApp(opts: AppOptions) {
       const img = await fetch(out.url);
       const buf = Buffer.from(await img.arrayBuffer());
       res.json({ ...out, data: `data:${img.headers.get("content-type") ?? "image/png"};base64,${buf.toString("base64")}` });
+    } catch (err) {
+      if (ac.signal.aborted) return;
+      res.status(502).json({ error: (err as Error).message });
+    }
+  });
+
+  // Render'lı tanıtım videosu: klipler üretilir, sunucuda indirilip data URL olarak döner (5–10 dk sürebilir)
+  app.post("/api/render-video", async (req, res) => {
+    const keys = opts.getHiggsfield?.() ?? { keyId: process.env.HF_API_KEY_ID ?? "", secret: process.env.HF_API_KEY_SECRET ?? "" };
+    const ac = new AbortController();
+    res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+    req.setTimeout(0);
+    res.setTimeout(0);
+    try {
+      const out = await renderVideoWithHiggsfield(req.body, keys, { signal: ac.signal });
+      const clips = [];
+      for (const cl of out.clips) {
+        const r = await fetch(cl.url);
+        if (!r.ok) throw new Error(`Video çekimi indirilemedi (${r.status}).`);
+        clips.push({ id: cl.id, dur: cl.dur, data: `data:video/mp4;base64,${Buffer.from(await r.arrayBuffer()).toString("base64")}` });
+      }
+      res.json({ clips, model: out.model, costUsd: out.costUsd });
     } catch (err) {
       if (ac.signal.aborted) return;
       res.status(502).json({ error: (err as Error).message });

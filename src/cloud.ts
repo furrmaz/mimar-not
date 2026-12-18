@@ -137,7 +137,7 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((ok, no) =
 });
 
 /** Sunucuda iş başlatır ve bitene kadar durumunu sorgular. Kısa bağlantı kopmalarını tolere eder. */
-export async function runJob<T>(kind: "generate" | "render", body: unknown, opts: { signal?: AbortSignal; onStatus?: (s: string) => void } = {}): Promise<T> {
+export async function runJob<T>(kind: "generate" | "render" | "render-video", body: unknown, opts: { signal?: AbortSignal; onStatus?: (s: string) => void } = {}): Promise<T> {
   let id: string;
   try {
     id = (await req<{ id: string }>(`/api/jobs/${kind}`, { method: "POST", json: body, signal: opts.signal })).id;
