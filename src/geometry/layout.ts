@@ -1015,7 +1015,10 @@ function makeOpenings(rooms: PlacedRoom[], ctx: Ctx, id: (p: string) => string):
   const hallSpan: [number, number] = [hall.rect.x, hall.rect.x + hall.rect.w];
 
   const banded = rooms.filter((r) => r.band !== "hall");
-  const doorWidth = (r: PlacedRoom) => (WET.includes(r.type as RoomType) || r.type === "depo" || r.type === "kiler" ? 0.8 : r.type === "garaj" ? 2.6 : 0.9);
+  // Kapı genişlikleri net geçiştir. PAİY md. 39 (13.08.2025): bütün mahal kapıları net ≥ 0,90 m (balkon ve tuvalette 0,80 m
+  // indirimi kalktı). Islak hacim / kiler kenarı 0,90 m'lik kapıya yetmiyorsa 0,80 m'ye düşülür, denetim bunu gösterir.
+  const narrowOk = (r: PlacedRoom) => WET.includes(r.type as RoomType) || r.type === "depo" || r.type === "kiler";
+  const doorWidth = (r: PlacedRoom, len = Infinity, margin = 0.2) => (r.type === "garaj" ? 2.6 : narrowOk(r) && len < 0.9 + margin ? 0.8 : 0.9);
 
   const doored = new Set<string>();
   // 1) Hole komşu odalar: hol kenarına kapı
@@ -1025,11 +1028,12 @@ function makeOpenings(rooms: PlacedRoom[], ctx: Ctx, id: (p: string) => string):
     if (!touchesHall) continue;
     const lo = Math.max(r.rect.x, hallSpan[0]);
     const hi = Math.min(r.rect.x + r.rect.w, hallSpan[1]);
-    const dw = doorWidth(r);
+    const pad = r.type === "koridor" && r.name.startsWith("Geçiş") ? 0.1 : 0.3;
+    const dw = doorWidth(r, hi - lo, pad);
     if (r.type === "garaj") continue; // garaj kapısı dış cepheden
     if (r.type === "giyinme" || (r.type === "banyo" && /ebeveyn/i.test(r.name))) continue; // ebeveyn odasından girilir
     // dar "Geçiş" şeridi (≈ 1.1 m) yalnız kapı içindir: kenar payı aranmaz
-    if (hi - lo < dw + (r.type === "koridor" && r.name.startsWith("Geçiş") ? 0.1 : 0.3)) continue;
+    if (hi - lo < dw + pad) continue;
     // Kapıyı odanın köşesine yakın koy (mobilya için duvar bırak)
     const center = hi - lo > dw + 1.2 ? lo + 0.15 + dw / 2 + 0.1 : (lo + hi) / 2;
     ops.push({
@@ -1044,7 +1048,7 @@ function makeOpenings(rooms: PlacedRoom[], ctx: Ctx, id: (p: string) => string):
     const e = sharedEdge(r.rect, hall.rect);
     if (!e || e.orient !== "v") continue;
     const open = r.type === "salon" || r.type === "yemek";
-    const dw = open ? Math.min(1.4, e.len - 0.25) : doorWidth(r);
+    const dw = open ? Math.min(1.4, e.len - 0.25) : doorWidth(r, e.len);
     if (e.len < dw + 0.2 || dw < 0.8) continue;
     ops.push({
       id: id("k"), kind: open ? "passage" : "door", orient: "v", line: e.line, center: round2((e.a + e.b) / 2), width: round2(dw), sill: 0, head: open ? 2.2 : 2.1,
@@ -1062,7 +1066,7 @@ function makeOpenings(rooms: PlacedRoom[], ctx: Ctx, id: (p: string) => string):
     const neighbours = banded
       .filter((n) => n.id !== r.id && (last || doored.has(n.id)))
       .map((n) => ({ n, e: sharedEdge(r.rect, n.rect) }))
-      .filter((x) => x.e && x.e.len >= doorWidth(r) + 0.2) as { n: PlacedRoom; e: SharedEdge }[];
+      .filter((x) => x.e && x.e.len >= doorWidth(r, x.e.len) + 0.2) as { n: PlacedRoom; e: SharedEdge }[];
     if (!neighbours.length) continue;
     progressed = true;
     const pref = (n: PlacedRoom) => {
@@ -1078,7 +1082,7 @@ function makeOpenings(rooms: PlacedRoom[], ctx: Ctx, id: (p: string) => string):
     };
     neighbours.sort((a, b) => pref(a.n) - pref(b.n) || b.e.len - a.e.len);
     const { e } = neighbours[0];
-    const dw = doorWidth(r);
+    const dw = doorWidth(r, e.len);
     // yan duvardaki kapı hol tarafındaki uca (cephe köşesine konunca mutfak tezgâhını, yatak başını kesiyordu)
     const hallSide = e.orient === "v" && (r.band === "front" ? r.rect.y + r.rect.h <= hallBand.y + 0.01 : r.rect.y >= hallBand.y + hallBand.h - 0.01) && e.len > dw + 0.6;
     const dc = hallSide ? (r.band === "front" ? e.b - 0.15 - dw / 2 - 0.05 : e.a + 0.15 + dw / 2 + 0.05) : r.band === "front" && e.orient === "v" && e.len > dw + 0.6 ? e.b - 0.15 - dw / 2 - 0.05 : e.a + 0.15 + dw / 2 + 0.05;
@@ -1510,7 +1514,7 @@ function apartmentLayout(program: Program, design: DesignOptions, stair2At: "end
     placed.push(hall, { id: id("mrd"), name: "Merdiven", type: "merdiven", zone: "sirkulasyon", requestedArea: 0, rect: { ...stair }, band: "hall" });
     wallRooms.push({ ...hall, id: "band", rect: { x: 0, y: hallBand.y, w: W, h: coreH } });
     openings.push({ id: id("mp"), kind: "window", orient: "v", line: 0, center: stair.y + stair.h / 2, width: 1.2, sill: 1.2, head: 2.2, exterior: true, swing: 1 });
-    if (isGround) openings.push({ id: id("gr"), kind: "entrance", orient: "v", line: W, center: hallBand.y + hallBand.h / 2, width: 1.4, sill: 0, head: 2.4, exterior: true, swing: -1 });
+    if (isGround) openings.push({ id: id("gr"), kind: "entrance", orient: "v", line: W, center: hallBand.y + hallBand.h / 2, width: round2(Math.min(1.5, Math.max(1.4, hallBand.h - 0.3))), sill: 0, head: 2.4, exterior: true, swing: -1 });
     if (elevator) {
       const fl = { rooms: placed, openings, wallLines: [] as WallPiece[], walls: [] as WallPiece[] } as unknown as FloorLayout;
       splitCoreForElevator(fl, elevator, id, hall);

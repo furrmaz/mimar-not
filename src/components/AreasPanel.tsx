@@ -1,6 +1,7 @@
 import type { Program } from "../shared/schema";
 import type { BuildingLayout } from "../geometry/layout";
 import { areaTable, roomChecks } from "../geometry/roomcheck";
+import { regulationOf } from "../geometry/permit";
 import { isMultiBlock, unitCounts } from "../geometry/blocks";
 import { zoningCheck } from "../geometry/zoning";
 import { CostPanel } from "./CostPanel";
@@ -12,7 +13,7 @@ const m2 = (v: number) => v.toLocaleString("tr-TR", { minimumFractionDigits: 1, 
 export function AreasPanel({ program, layout, onPrintCost }: { program: Program; layout: BuildingLayout; onPrintCost?: () => void }) {
   const st = structurePlan(layout);
   const { rows, total } = areaTable(layout);
-  const issues = roomChecks(layout);
+  const issues = roomChecks(layout, regulationOf(program));
   const hard = issues.filter((i) => !i.soft);
   const soft = issues.filter((i) => i.soft);
   const multi = isMultiBlock(program);

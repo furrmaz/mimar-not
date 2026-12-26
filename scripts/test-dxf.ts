@@ -45,7 +45,19 @@ for (const [name, p, unit, slope] of cases) {
   const layouts = count("LAYOUT");
   ok(layouts === L.floors.length + 6 + 1, `${name}: ${layouts - 1} kağıt düzeni (beklenen ${L.floors.length + 6})`);
   const blocks = val("2");
-  for (const b of ["MAHAL", "KOT", "KESIT-OKU", "PLANHANE-100", "A-DUVAR", "A-AKS"]) ok(blocks.includes(b), `${name}: ${b} tanımlı`);
+  for (const b of ["MAHAL", "KOT", "KESIT-OKU", "PLANHANE-100", "MM-DUVA-KES", "MM-AKSS-EKSEN"]) ok(blocks.includes(b), `${name}: ${b} tanımlı`);
+  // Dijital Proje Yönetmeliği EK-4: her nesnenin katmanı "MM-ÖĞE-…" biçiminde ve katman tablosunda; sıfır katmanına çizim yok
+  const layerTable = new Set(pairs.flatMap(([k, v], i) => (k === "0" && v === "LAYER" ? [pairs.slice(i, i + 8).find(([c]) => c === "2")?.[1]] : [])));
+  // ENTITIES bölümündeki nesneler (blok içleri 0 katmanında kalır: eklendikleri katmanı alırlar; kağıt düzeninin ana görünümü 0'da)
+  const entStart = pairs.findIndex(([k, v], i) => k === "2" && v === "ENTITIES" && pairs[i - 1]?.[1] === "SECTION");
+  const entEnd = pairs.findIndex(([k, v], i) => i > entStart && k === "0" && v === "ENDSEC");
+  const used = new Set<string>();
+  let lastType = "";
+  for (const [k, v] of pairs.slice(entStart, entEnd)) { if (k === "0") lastType = v; else if (k === "8" && !(lastType === "VIEWPORT" && v === "0")) used.add(v); }
+  ok([...used].every((l) => layerTable.has(l)), `${name}: kullanılan katmanlar tabloda`);
+  ok([...used].every((l) => /^MM-[A-Z]{4}-[A-Z0-9-]+$/.test(l)), `${name}: katman adları EK-4 biçiminde (${[...used].filter((l) => !/^MM-[A-Z]{4}-/.test(l)).slice(0, 4).join(", ")})`);
+  const old = new TextDecoder("utf-8").decode(buildDXF(L, p, unit, undefined, "planhane"));
+  ok(old.includes("\r\nA-DUVAR\r\n") && !old.includes("MM-DUVA-KES"), `${name}: Planhane katman düzeni seçilebiliyor`);
   ok(blocks.some((b) => b.startsWith("KAPI-")) && blocks.some((b) => b.startsWith("PENCERE-")) && blocks.some((b) => b.startsWith("MOB-")), `${name}: kapı/pencere/mobilya blokları`);
   ok(txt.includes("Örnek Mimarlık") && txt.includes("İMAR ÖZETİ"), `${name}: Türkçe karakterler UTF-8`);
   // her INSERT'in bloğu tanımlı, her katman tabloda

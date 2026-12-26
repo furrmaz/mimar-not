@@ -20,6 +20,7 @@ import { mountShare } from "./share";
 import { mountTeam } from "./team";
 import { openPlaces, SECTORS, ILLER, PlacesError } from "./places";
 import { transcribeAudio, SttError, STT_MAX_BYTES } from "../src/shared/stt";
+import { readZoningDoc, type ZoningReadRequest } from "../src/shared/zoningread";
 import { mountBilling, type Billing } from "./billing";
 
 export interface CloudOptions {
@@ -435,6 +436,37 @@ export function createCloudApp(o: CloudOptions) {
     const n = Number(settings.get(status === "trial" ? "STT_TRIAL_MIN" : "STT_MONTHLY_MIN"));
     return Number.isFinite(n) && n > 0 ? n : status === "trial" ? 120 : 1200;
   };
+  // İmar durumu belgesi okuma (fotoğraf / PDF → künye ve imar değerleri). Kotadan düşmez, kullanım kaydına girer.
+  const zoningReads = new Map<number, number[]>();
+  app.post("/api/read-zoning", auth, async (req, res) => {
+    const u = (req as Authed).user;
+    const e = entitlement(db, u, plans());
+    if (e.status === "disabled" || e.status === "frozen" || e.status === "expired") {
+      res.status(e.status === "expired" ? 402 : 403).json({ code: e.status, error: e.status === "expired" ? "Aboneliğiniz etkin değil. İmar belgesini okutmak için aboneliğinizi yenileyin." : "Hesabınız şu an kullanıma kapalı. Bizimle iletişime geçin." }); return;
+    }
+    const now = Date.now();
+    const recent = (zoningReads.get(u.id) ?? []).filter((t) => now - t < 86400000);
+    if (recent.length >= 40) { res.status(429).json({ error: "Bugün çok sayıda belge okuttunuz. Yarın yeniden deneyin ya da değerleri elle girin." }); return; }
+    const c = conf();
+    if (!c.anthropicKey) { res.status(503).json({ error: "Belge okuma şu an kapalı. Değerleri elle girin." }); return; }
+    const ac = new AbortController();
+    res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+    try {
+      const out = await readZoningDoc(claude(c.anthropicKey, 1), (req.body ?? {}) as ZoningReadRequest, { model: c.model, signal: ac.signal });
+      zoningReads.set(u.id, [...recent, now]);
+      const usage = out.usage as Parameters<typeof claudeCost>[1];
+      logUsage(u.id, "read_zoning", true, { model: out.model ?? c.model, input: usage?.input_tokens, output: usage?.output_tokens, cost: claudeCost(out.model ?? c.model, usage), detail: "imar durumu" });
+      res.json(out.result);
+    } catch (err) {
+      if (ac.signal.aborted) return;
+      const ge = err instanceof GenerateError ? err : new GenerateError(500, (err as Error).message);
+      if (ge.status !== 400) logUsage(u.id, "read_zoning", false, { model: c.model, detail: ge.message });
+      if (ge.status === 401) { console.error("[read-zoning] sunucu yapay zekâ anahtarı reddedildi"); res.status(503).json({ error: "Belge şu an okunamıyor. Değerleri elle girin; sorun sürerse bizimle iletişime geçin." }); return; }
+      if (ge.status >= 500) console.error("[read-zoning]", err);
+      res.status(ge.status).json({ error: ge.message });
+    }
+  });
+
   app.get("/api/transcribe", auth, (req, res) => {
     const u = (req as Authed).user;
     const e = entitlement(db, u, plans());

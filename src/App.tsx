@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Program } from "./shared/schema";
 import { buildLayout } from "./geometry/layout";
 import { planSVG, sectionSVG, elevationSVG, sitePlanSVG, setAntet, FACADE_NAMES, type Facade } from "./geometry/svg";
-import { buildDXF, type DxfUnit } from "./geometry/dxf";
+import { buildDXF, type DxfUnit, type DxfLayerScheme } from "./geometry/dxf";
 import { desktop } from "./desktop";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { ProgramEditor } from "./components/ProgramEditor";
@@ -35,6 +35,9 @@ import { RevisionBox } from "./components/RevisionBox";
 import { applyBrief, briefForPrompt, dataUrlToImage } from "./brief";
 import { loadOffice, todayTR, type OfficeInfo } from "./office";
 import { roomChecks } from "./geometry/roomcheck";
+import { regulationOf, parcelLabel, permitInfo } from "./geometry/permit";
+import { permitSheets } from "./geometry/permitsheets";
+import { withSheetNo } from "./geometry/svg";
 import { blockTypeKey, blockView, isMultiBlock, unitCounts } from "./geometry/blocks";
 import { BlocksEditor } from "./components/BlocksEditor";
 import { SITE_NOTES, SITE_PROGRAM } from "./sample-site";
@@ -111,6 +114,10 @@ export default function App() {
     try { return (localStorage.getItem("mimar-not.dxfUnit") as DxfUnit) || "cm"; } catch { return "cm"; }
   });
   useEffect(() => { try { localStorage.setItem("mimar-not.dxfUnit", dxfUnit); } catch { /* yoksay */ } }, [dxfUnit]);
+  const [dxfLayers, setDxfLayers] = useState<DxfLayerScheme>(() => {
+    try { return (localStorage.getItem("mimar-not.dxfLayers") as DxfLayerScheme) || "ek4"; } catch { return "ek4"; }
+  });
+  useEffect(() => { try { localStorage.setItem("mimar-not.dxfLayers", dxfLayers); } catch { /* yoksay */ } }, [dxfLayers]);
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 6000); return () => clearTimeout(t); } }, [toast]);
 
   useEffect(() => saveProjects(projects), [projects]);
@@ -147,7 +154,7 @@ export default function App() {
 
   const program = project.program;
   // Antet bilgileri: çizimler bu render'da üretilmeden önce ayarlanır
-  setAntet(office, { name: program?.projectName ?? "", client: program?.clientName ?? "", date: todayTR() });
+  setAntet(office, { name: program?.projectName ?? "", client: program?.clientName ?? "", date: todayTR(), parcel: program ? parcelLabel(program) : "" });
   useEffect(() => setCurrentProject(program?.projectName || project.title), [program?.projectName, project.title]);
   // Çok bloklu projede çizimler seçili bloğun görünümünden üretilir
   const multi = !!program && isMultiBlock(program);
@@ -155,7 +162,7 @@ export default function App() {
   const blockSel = Math.min(blockIdx, Math.max(0, nBlocks - 1));
   const view = useMemo(() => (program ? blockView(program, blockSel) : undefined), [program, blockSel]);
   const layout = useMemo(() => (view ? buildLayout(view) : null), [view]);
-  const issues = useMemo(() => (layout ? roomChecks(layout) : []), [layout]);
+  const issues = useMemo(() => (layout && view ? roomChecks(layout, regulationOf(view)) : []), [layout, view]);
   const flagged = useMemo(() => new Set(issues.filter((i) => !i.soft).map((i) => i.roomId)), [issues]);
   const audit = useMemo(() => (view && layout ? projectAudit(view, layout, briefChecks(view, project.brief)) : null), [view, layout, project.brief]);
   /** Planda gösterilen denetim maddesi; tesisat şeması ve denetim işaretleri katmanları */
@@ -403,8 +410,9 @@ export default function App() {
 
   const sendToAutoCAD = async () => {
     if (!view || !layout) return;
-    const dxf = buildDXF(layout, view, dxfUnit, { ...office, date: todayTR() });
-    const name = `${view.projectName} - cizim seti`;
+    const dxf = buildDXF(layout, view, dxfUnit, { ...office, date: todayTR() }, dxfLayers);
+    const code = permitInfo(view).projectCode.trim();
+    const name = `${code ? `${code}_MM - ` : ""}${view.projectName} - ruhsat seti`;
     if (desktop) {
       const r = await desktop.saveAndOpen(view.projectName, name, "dxf", dxf);
       setToast(r.ok ? `Kaydedildi ve açılıyor: ${r.path}` : r.error?.includes("yazılamadı") ? r.error : `Kaydedildi: ${r.path}. DXF dosyalarını açacak program bulunamadı; dosyayı AutoCAD'de elle açın.`);
@@ -418,7 +426,7 @@ export default function App() {
     // yazdırma içeriğinin (çizim seti / müşteri sunumu) ekrana işlenmesini bekle
     await new Promise((r) => setTimeout(r, 120));
     if (desktop) {
-      const r = await desktop.savePDF(view.projectName, `${view.projectName} - ${mode === "sunum" ? "musteri sunumu" : mode === "maliyet" ? "maliyet raporu" : "cizim seti"}`);
+      const r = await desktop.savePDF(view.projectName, `${view.projectName} - ${mode === "sunum" ? "musteri sunumu" : mode === "maliyet" ? "maliyet raporu" : "ruhsat seti"}`);
       if (r.saved) setToast(`PDF kaydedildi: ${r.path}`);
     } else window.print();
   };
@@ -576,12 +584,16 @@ export default function App() {
                     <option value="m">m</option>
                     <option value="mm">mm</option>
                   </select>
+                  <select className="unit" value={dxfLayers} onChange={(e) => setDxfLayers(e.target.value as DxfLayerScheme)} title="DXF katman adları: Dijital Proje Yönetmeliği EK-4 (MM-DUVA-KES …) ya da Planhane (A-DUVAR …)">
+                    <option value="ek4">EK-4</option>
+                    <option value="planhane">A-…</option>
+                  </select>
                   <button className="btn small primary-outline" onClick={sendToAutoCAD} title="Planlar, kesit, 4 cephe ve vaziyet planı tek DXF dosyasında">
                     {desktop ? "AutoCAD'de aç" : "DXF (AutoCAD)"}
                   </button>
                   <button className="btn ghost small" onClick={() => saveOutput(view.projectName, "ifc", buildIFC(layout, view, office.architect))} title="IFC4 BIM modeli: katlar, duvarlar, kapı/pencere, döşeme ve mahaller (Revit, ArchiCAD, BricsCAD)">IFC (BIM)</button>
                   <button className="btn ghost small" onClick={() => saveOutput(`${program!.projectName}-program`, "json", JSON.stringify(program, null, 2))}>JSON</button>
-                  {!isNative() && <button className="btn small" onClick={() => void savePDF("set")}>Çizim seti (PDF)</button>}
+                  {!isNative() && <button className="btn small" onClick={() => void savePDF("set")}title="MIM-00 kapak, vaziyet, imar özeti, planlar, kesit, görünüşler, detaylar ve çizelgeler; ruhsat sırasıyla numaralı">Ruhsat seti (PDF)</button>}
                   {!isNative() && <button className="btn small" onClick={() => void savePDF("sunum")} title="Müşteriye verilecek sunum: kapak, proje özeti, mekân listesi, renkli planlar, cepheler ve yaklaşık maliyet">Müşteri sunumu (PDF)</button>}
                   {CLOUD && <button className="btn small" onClick={() => setShowShare(true)} title="Müşterinize salt okunur bağlantı gönderin: sunum turunu izler, odaları gezer, plan üstüne yorum bırakır">Müşteriyle paylaş</button>}
                 </div>
@@ -714,22 +726,22 @@ export default function App() {
   );
 }
 
-/** Yalnızca yazdırırken görünen çizim seti (tarayıcıdan PDF olarak kaydedilir). */
+/** Yalnızca yazdırırken görünen ruhsat / çizim seti (tarayıcıdan PDF olarak kaydedilir).
+ *  Ruhsat sırası: MIM-00 kapak, vaziyet, imar özeti, kat planları, kesit, görünüşler, detaylar, çizelgeler; ardından ekler (analiz). */
 function PrintSet({ program, root, layout, office }: { program: Program; root: Program; layout: ReturnType<typeof buildLayout>; office: OfficeInfo }) {
-  const sheets = useMemo(() => {
-    const one = (v: Program, L: ReturnType<typeof buildLayout>) => [
-      ...L.floors.map((f) => planSVG(L, f, v)),
-      sectionSVG(L, v),
-      ...(Object.keys(FACADE_NAMES) as Facade[]).map((f) => elevationSVG(L, v, f)),
-      ...L.floors.map((f) => analysisSVG(L, f, v)),
-      roomScheduleSVG(L, v),
-      openingScheduleSVG(L, v),
-    ];
-    const details = DETAILS.filter((d) => d.id !== "parapet" || layout.roof === "duz").map((d) => detailSVG(d.id, program, layout));
-    if (!isMultiBlock(root)) return [...one(program, layout), sitePlanSVG(layout, program), ...details];
+  const { sheets, extras } = useMemo(() => {
+    const analysis = (v: Program, L: ReturnType<typeof buildLayout>) => L.floors.map((f) => analysisSVG(L, f, v));
+    if (!isMultiBlock(root)) {
+      const sh = permitSheets(layout, program);
+      return { sheets: sh, extras: analysis(program, layout).map((svg, i) => ({ no: `EK-${String(i + 1).padStart(2, "0")}`, title: "Analiz", svg })) };
+    }
     // çok bloklu: vaziyet planı + her blok tipi bir kez (aynı bloklar tekrar edilmez)
     const seen = new Set<string>();
-    const out = [sitePlanSVG(layout, program)];
+    const out: { no: string; title: string; svg: string }[] = [];
+    const extra: { no: string; title: string; svg: string }[] = [];
+    let n = 1;
+    const no = () => `MIM-${String(n++).padStart(2, "0")}`;
+    { const k = no(); out.push({ no: k, title: "Vaziyet planı", svg: withSheetNo(k, () => sitePlanSVG(layout, program)) }); }
     root.blocks!.forEach((_, i) => {
       const key = blockTypeKey(root, i);
       if (seen.has(key)) return;
@@ -737,32 +749,57 @@ function PrintSet({ program, root, layout, office }: { program: Program; root: P
       const v = blockView(root, i);
       const same = root.blocks!.filter((_, k) => blockTypeKey(root, k) === key).map((b) => b.name);
       const vv = same.length > 1 ? { ...v, projectName: `${root.projectName} · ${same.join(", ")}` } : v;
-      out.push(...one(vv, buildLayout(vv)));
+      const L = buildLayout(vv);
+      for (const s of permitSheets(L, vv).filter((s) => s.title !== "Vaziyet planı" && !DETAILS.some((d) => d.name === s.title))) {
+        const k = no();
+        out.push({ ...s, no: k, svg: s.svg.replace(/>MIM-\d\d</, `>${k}<`) });
+      }
+      extra.push(...analysis(vv, L).map((svg) => ({ no: `EK-${String(extra.length + 1).padStart(2, "0")}`, title: "Analiz", svg })));
     });
-    return [...out, ...details];
+    for (const d of DETAILS.filter((d) => d.id !== "parapet" || layout.roof === "duz")) { const k = no(); out.push({ no: k, title: d.name, svg: withSheetNo(k, () => detailSVG(d.id, program, layout)) }); }
+    return { sheets: out, extras: extra };
   }, [program, root, layout]);
   const units = isMultiBlock(root) ? unitCounts(root) : [];
+  const k = permitInfo(root);
+  const z = root.zoning;
   const ref = useRef<HTMLDivElement>(null);
+  const cell = (v: string | null | undefined) => (v ? v : <span className="eksik-text">EKSİK</span>);
   return (
     <div className="print-set" ref={ref}>
-      <div className="print-cover">
+      <div className="print-cover ruhsat-kapak">
+        <div className="kapak-no">MIM-00 · Proje kapağı</div>
         <h1>{root.projectName}</h1>
-        <p>{root.buildingType} · {root.clientName}</p>
-        {(office.office || office.architect) && <p>{[office.office, office.architect, office.regNo && `Sicil ${office.regNo}`, office.contact].filter(Boolean).join(" · ")}</p>}
-        <p className="small">{todayTR()}</p>
-        <p>{root.summary}</p>
+        <p className="kapak-sub">Mimari proje · {root.buildingType}</p>
+        <table className="kunye">
+          <tbody>
+            <tr><th>Yapı sahibi</th><td>{cell(root.clientName)}</td><th>Proje kodu</th><td>{k.projectCode || "—"}</td></tr>
+            <tr><th>İl / İlçe</th><td>{cell([k.il, k.ilce].filter(Boolean).join(" / "))}</td><th>Mahalle</th><td>{cell(k.mahalle)}</td></tr>
+            <tr><th>Pafta</th><td>{cell(k.pafta)}</td><th>Ada / Parsel</th><td>{cell(k.ada && k.parsel ? `${k.ada} / ${k.parsel}` : "")}</td></tr>
+            <tr><th>Yapı nizamı</th><td>{z?.order || "—"}</td><th>Yönetmelik</th><td>{k.regulation.name}</td></tr>
+            <tr><th>TAKS / KAKS</th><td>{z?.taks ?? "EKSİK"} / {z?.kaks ?? "EKSİK"}</td><th>Hmax / Kat</th><td>{z?.hmax != null ? `${z.hmax} m` : "—"} / {z?.maxFloors ?? "—"}</td></tr>
+            <tr><th>Proje müellifi</th><td colSpan={3}>{[office.architect, office.regNo && `Oda sicil no ${office.regNo}`, office.office, office.contact].filter(Boolean).join(" · ") || <span className="eksik-text">EKSİK (Ayarlar &gt; Ofis bilgileri)</span>}</td></tr>
+            <tr><th>Tarih</th><td colSpan={3}>{todayTR()}</td></tr>
+          </tbody>
+        </table>
         {units.length > 0 && (
           <>
             <h3>Daire listesi ({units.reduce((s, u) => s + u.count, 0)} daire, {root.blocks!.length} blok)</h3>
             <ul>{units.map((u) => <li key={u.type}>{u.type}: {u.count} adet · {u.area.toFixed(0)} m² net · {[...u.blocks].join(", ")}</li>)}</ul>
           </>
         )}
-        {root.assumptions.length > 0 && (<><h3>Varsayımlar</h3><ul>{root.assumptions.map((q, i) => <li key={i}>{q}</li>)}</ul></>)}
-        {root.openQuestions.length > 0 && (<><h3>Müşteriye sorulacaklar</h3><ul>{root.openQuestions.map((q, i) => <li key={i}>{q}</li>)}</ul></>)}
-        <p className="small">Ön tasarım eskizidir; ölçüler program alanlarından otomatik türetilmiştir.</p>
+        <h3>Pafta listesi</h3>
+        <ol className="pafta-listesi">
+          <li><b>MIM-00</b> Proje kapağı</li>
+          {sheets.map((s) => <li key={s.no}><b>{s.no}</b> {s.title}</li>)}
+          {extras.length > 0 && <li><b>EK</b> Tasarım analizleri ({extras.length} pafta)</li>}
+        </ol>
+        <p className="small">Avan / ruhsat projesi taslağıdır: ölçüler program alanlarından otomatik türetilmiştir, yönetmelik denetimi yardımcı bilgidir. Projenin mevzuata uygunluğundan proje müellifi sorumludur.</p>
       </div>
-      {sheets.map((s, i) => (
-        <div className="print-sheet" key={i} dangerouslySetInnerHTML={{ __html: s }} />
+      {sheets.map((s) => (
+        <div className="print-sheet" key={s.no} dangerouslySetInnerHTML={{ __html: s.svg }} />
+      ))}
+      {extras.map((s) => (
+        <div className="print-sheet" key={s.no} dangerouslySetInnerHTML={{ __html: s.svg }} />
       ))}
     </div>
   );

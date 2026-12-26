@@ -73,6 +73,23 @@ const LAYERS: LayerDef[] = [
   { name: "A-GORUNUM", color: 8, lw: 9, plot: false },
 ];
 
+/** Dijital Proje Yönetmeliği (RG 05.08.2026, sayı 33331) EK-4 katman adları: disiplin (MM = mimari) – öge (4 harf) –
+ *  malzeme / tip / gösterim; taramalar "-T" ekli ayrı katmanda. Sıfır katmanına çizim yapılmaz. */
+export const EK4_LAYERS: Record<string, string> = {
+  "A-DUVAR": "MM-DUVA-KES", "A-DUVAR-POSE": "MM-DUVA-KES-T",
+  "A-PENCERE": "MM-PENC-GENEL", "A-KAPI": "MM-KAPI-GENEL", "A-MERDIVEN": "MM-MERD-GENEL",
+  "A-AKS": "MM-AKSS-EKSEN", "A-KOLON": "MM-KOLN-KES", "A-KOLON-POSE": "MM-KOLN-KES-T",
+  "A-BALKON": "MM-KORK-GENEL", "A-MAHAL": "MM-GENL-MAHAL", "A-MOBILYA": "MM-TEFR-CIZIM",
+  "A-AYDINLATMA": "MM-DIGR-AYDINLATMA", "P-SAFT": "MM-DIGR-SAFT", "P-PIS-SU": "MM-DIGR-PISSU", "P-TEMIZ-SU": "MM-DIGR-TEMIZSU", "E-PANO": "MM-DIGR-PANO",
+  "A-OLCU": "MM-GENL-OLCU", "A-KOT": "MM-GENL-KOT", "A-KESIT-HATTI": "MM-AKSS-KESIT", "A-KESIT-POSE": "MM-DUVA-KESIT-T",
+  "A-DOSEME": "MM-DOSM-KESIT", "A-DOSEME-BOSLUK": "MM-DOSM-BOSLUK", "A-TEMEL": "MM-TEML-KESIT", "A-TEMEL-TARAMA": "MM-TEML-KESIT-T",
+  "A-CATI": "MM-CATI-GENEL", "A-ZEMIN": "MM-CEPH-ZEMIN", "A-ZEMIN-TARAMA": "MM-CEPH-ZEMIN-T",
+  "A-CEPHE": "MM-CEPH-SILUET", "A-CEPHE-GERI": "MM-CEPH-GORUNEN",
+  "A-ARSA": "MM-ADPL-SINIR", "A-CEKME": "MM-CKMS-SINIR", "A-OTOPARK": "MM-DIGR-OTOPARK", "A-HAVUZ": "MM-DIGR-HAVUZ",
+  "A-KUZEY": "MM-GENL-KUZEY", "A-BASLIK": "MM-GENL-YAZI", "A-PAFTA": "MM-GENL-GRCERCEVE", "A-ANTET": "MM-GENL-ANTET", "A-GORUNUM": "MM-DIGR-GORUNUM",
+};
+export type DxfLayerScheme = "ek4" | "planhane";
+
 const SHEET_GAP = 6; // çizimler arası boşluk (m)
 
 export interface DxfAntet { office: string; architect: string; regNo: string; date: string }
@@ -194,10 +211,11 @@ function drawSheet(doc: DxfDoc, sh: Sheet, program: Program, ant?: DxfAntet) {
   s.text("A-BASLIK", cx - vw / 2, cy - vh / 2 - 6, 3.5, `${sh.title}  ·  1/${den}`, 0);
 }
 
-export function buildDXF(L: BuildingLayout, program: Program, unit: DxfUnit = "m", ant?: DxfAntet): Uint8Array {
+export function buildDXF(L: BuildingLayout, program: Program, unit: DxfUnit = "m", ant?: DxfAntet, scheme: DxfLayerScheme = "ek4"): Uint8Array {
   const k = UNIT_SCALE[unit];
   const doc = new DxfDoc(k, INSUNITS[unit]);
   doc.layers = LAYERS;
+  if (scheme === "ek4") doc.layerMap = EK4_LAYERS;
   doc.ltypes = LTYPES;
   // 1/100 ölçü stili: yazı 1.8 mm, eğik uç 1.2 mm; ölçü değerleri metre, iki ondalık
   doc.dimStyle = { name: "PLANHANE-100", scale: 0.1 * k, lfac: 1 / k, txt: 1.8, tsz: 1.2, exe: 1.5, exo: 0, dle: 1.0, gap: 0.8, dec: 2 };

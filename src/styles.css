@@ -218,6 +218,15 @@ td.warn { color: var(--warn-ink); font-weight: 600; }
   .print-set { display: block; }
   .print-cover { page-break-after: always; font-size: 14px; line-height: 1.5; }
   .print-sheet { page-break-after: always; display: flex; justify-content: center; }
+  .ruhsat-kapak { border: 1.5px solid #222; padding: 12mm 14mm; min-height: 240mm; box-sizing: border-box; }
+  .ruhsat-kapak h1 { font-size: 34px; margin: 4px 0 2px; }
+  .kapak-no { font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: #666; }
+  .kapak-sub { font-size: 17px; color: #444; margin: 0 0 8mm; }
+  .kunye { border-collapse: collapse; width: 100%; font-size: 13px; margin-bottom: 6mm; }
+  .kunye th, .kunye td { border: 1px solid #999; padding: 6px 8px; text-align: left; vertical-align: top; }
+  .kunye th { background: #f1efe9; width: 16%; font-weight: 600; }
+  .eksik-text { color: #5b3b8c; font-weight: 700; }
+  .pafta-listesi { columns: 2; font-size: 12.5px; line-height: 1.6; padding-left: 0; list-style: none; }
   .print-sheet svg { max-width: 100%; max-height: 260mm; width: auto; height: auto; }
   .sunum { font-size: 15px; line-height: 1.55; color: #222; }
   .sunum-cover { page-break-after: always; display: grid; grid-template-columns: 2fr 3fr; gap: 14mm; align-items: center; height: 262mm; }
@@ -588,6 +597,7 @@ table.takeoff td.num { white-space: nowrap; }
 .sev.hata { background: #fde2e1; color: #a61b1b; }
 .sev.uyari { background: #fff1d6; color: #8a5300; }
 .sev.oneri { background: #e6eef8; color: #2d5a8a; }
+.sev.eksik { background: #ece6f6; color: #5b3b8c; }
 .audit-list .where { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .mep-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin: 6px 0; }
 .mep-legend i { display: inline-block; width: 22px; height: 0; vertical-align: middle; margin-right: 4px; }
@@ -753,3 +763,9 @@ table.takeoff td.num { white-space: nowrap; }
 .cmp-empty { padding: 30px 8px; text-align: center; }
 .cmp-share { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; padding: 8px 0; }
 @media (max-width: 700px) { .cmp-plans { grid-template-columns: 1fr; } }
+
+/* İmar belgesi okuma sonucu */
+.alert { border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.alert.good { background: #e7f4ea; color: #1e5b2c; }
+.alert.bad { background: #fde2e1; color: #a61b1b; }
+.zoning h4 { margin: 12px 0 4px; font-size: 13px; }
