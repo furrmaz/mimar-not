@@ -33,8 +33,10 @@ export interface Me {
   office: string;
   phone: string;
   ref: string;
+  /** Hesap türü: mimar (aylık abonelik) ya da bireysel (ev sahibi, tek seferlik paket) */
+  kind?: "mimar" | "bireysel";
   status: "trial" | "active" | "frozen" | "expired" | "disabled";
-  plan: { id: string; label: string } | null;
+  plan: { id: string; label: string; oneTime?: boolean } | null;
   until: number;
   periodEnd: number;
   limits: { generate: number; render: number };
@@ -47,9 +49,11 @@ export interface Me {
 }
 export type CardStatus = "pending" | "active" | "unpaid" | "canceled" | "expired";
 export interface BillingInfo { type: "bireysel" | "kurumsal"; name: string; tckn: string; company: string; vkn: string; taxOffice: string; address: string; city: string; phone: string }
-export interface Plan { id: string; label: string; priceTry: number; generate: number; render: number; features: string[]; highlight?: boolean }
+export interface Plan { id: string; label: string; priceTry: number; generate: number; render: number; features: string[]; highlight?: boolean; oneTime?: boolean; days?: number }
 export interface PublicConfig {
   plans: Plan[];
+  /** Bireysel müşteriye tek seferlik paketler (eski sunucuda yok) */
+  packages?: Plan[];
   trial: { days: number; generate: number; render: number };
   payment: { bank: string; holder: string; iban: string; email: string; whatsapp: string; company?: string; address?: string };
 }
@@ -102,7 +106,7 @@ export async function req<T>(path: string, init: RequestInit & { json?: unknown 
 
 export const getPublicConfig = () => req<PublicConfig>("/api/public/config");
 
-export async function register(a: { email: string; password: string; name: string; office: string; phone: string; acceptTerms: boolean }) {
+export async function register(a: { email: string; password: string; name: string; office: string; phone: string; acceptTerms: boolean; kind?: "mimar" | "bireysel" }) {
   const r = await req<{ token: string; me: Me }>("/api/auth/register", { method: "POST", json: { ...a, device: deviceName() } });
   ls.set(TOKEN_KEY, r.token); setMe(r.me);
   return r.me;
@@ -216,6 +220,9 @@ export const getBilling = () => req<NonNullable<Me["billing"]> & { billing: Part
 /** Ödeme sayfasının adresini döndürür; kart bilgisi uygulamaya hiç girilmez (iyzico sayfasında girilir) */
 export const startCardCheckout = (plan: string, billing: BillingInfo, accept: boolean) =>
   req<{ url: string; id: string }>("/api/billing/checkout", { method: "POST", json: { plan, billing, accept } });
+/** Tek seferlik paket (bireysel): kart bir kez çekilir */
+export const startPackagePurchase = (plan: string, billing: BillingInfo, accept: boolean) =>
+  req<{ url: string; id: string }>("/api/billing/purchase", { method: "POST", json: { plan, billing, accept } });
 export const checkoutStatus = (id: string) => req<{ status: "open" | "done" | "failed"; message: string }>(`/api/billing/checkout/${encodeURIComponent(id)}`);
 export const updateCard = () => req<{ url: string; id: string }>("/api/billing/card", { method: "POST", json: {} });
 export const cancelCardSubscription = async () => { const r = await req<{ ok: boolean; until: number }>("/api/billing/cancel", { method: "POST", json: {} }); await refreshMe().catch(() => {}); return r; };

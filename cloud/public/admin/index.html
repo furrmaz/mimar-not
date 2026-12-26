@@ -186,7 +186,7 @@ function renderUsers() {
   const list = all.filter((u) => (f === "disabled" ? u.disabled : !f || u.status === f));
   $("#users").innerHTML = list.map((u) => `<tr class="u" data-id="${u.id}">
     <td>${esc(u.ref)}</td>
-    <td><b>${esc(u.name || "–")}</b><div class="muted small">${esc(u.email)}${u.office ? " · " + esc(u.office) : ""}${u.phone ? " · " + esc(u.phone) : ""}</div></td>
+    <td><b>${esc(u.name || "–")}</b>${u.kind === "bireysel" ? ` <span class="pill frozen" title="Ev sahibi (bireysel müşteri)">Bireysel</span>` : ""}<div class="muted small">${esc(u.email)}${u.office ? " · " + esc(u.office) : ""}${u.phone ? " · " + esc(u.phone) : ""}</div></td>
     <td><span class="pill ${u.disabled ? "disabled" : u.status}">${ST[u.disabled ? "disabled" : u.status]}${u.plan ? " · " + esc(u.plan.label) : ""}</span></td>
     <td class="hide-sm">${d(u.until)}</td>
     <td>${u.used.generate} / ${u.limits.generate}</td>
@@ -201,10 +201,11 @@ async function openUser(id, note) {
   const sub = card.subs[0];
   let bill = {}; try { bill = JSON.parse(card.billing || "{}"); } catch {}
   const box = $("#detail"); box.hidden = false;
-  const planOpts = plans.map((p) => `<option value="${esc(p.id)}" ${p.id === (u.planId || plans.find((x) => x.highlight)?.id) ? "selected" : ""}>${esc(p.label)} · ${tl(p.priceTry)}/ay</option>`).join("");
+  const defPlan = u.planId || (u.kind === "bireysel" ? plans.find((x) => x.oneTime)?.id : null) || plans.find((x) => x.highlight && !x.oneTime)?.id;
+  const planOpts = plans.map((p) => `<option value="${esc(p.id)}" ${p.id === defPlan ? "selected" : ""}>${esc(p.label)} · ${tl(p.priceTry)}${p.oneTime ? " tek ödeme" : "/ay"}</option>`).join("");
   box.innerHTML = `
     <div class="row" style="justify-content:space-between"><h2>${esc(u.name || u.email)}</h2><button id="close">Kapat</button></div>
-    <div class="muted small">${esc(u.ref)} · ${esc(u.email)} · ${esc(u.office)} · ${esc(u.phone)}</div>
+    <div class="muted small">${esc(u.ref)} · ${u.kind === "bireysel" ? "Bireysel (ev sahibi)" : "Mimar / ofis"} · ${esc(u.email)} · ${esc(u.office)} · ${esc(u.phone)} <button class="lnk" id="kind">${u.kind === "bireysel" ? "mimar yap" : "bireysel yap"}</button></div>
     <div class="muted small">Kayıt ${dt(u.createdAt)} · Son görülme ${dt(u.lastSeen)}</div>
     ${note ? `<div class="msg">${note}</div>` : ""}
     <div class="box">
@@ -220,7 +221,7 @@ async function openUser(id, note) {
       ${card.events.length ? `<details class="small" style="margin-top:6px"><summary>Son bildirimler</summary>${card.events.map((e) => `${dt(e.at)} · ${esc(e.type)} · ${esc(e.result)}`).join("<br>")}</details>` : ""}
     </div>` : ""}
     ${bill.address ? `<div class="muted small">Fatura: ${bill.type === "kurumsal" ? `${esc(bill.company)} · VKN ${esc(bill.vkn)} · ${esc(bill.taxOffice)} VD` : `${esc(bill.name)}${bill.tckn ? " · TCKN " + esc(bill.tckn) : ""}`} · ${esc(bill.address)} ${esc(bill.city)} · ${esc(bill.phone)}</div>` : ""}
-    <h3>Havale geldi: aboneliği aç / uzat</h3>
+    <h3>Havale geldi: aboneliği ya da paketi aç</h3>
     <div class="box">
       <div class="row">
         <select id="plan">${planOpts}</select>
@@ -228,7 +229,7 @@ async function openUser(id, note) {
         <input id="amount" type="number" placeholder="Tutar (TL)" style="width:120px" />
       </div>
       <div class="row" style="margin-top:8px"><input id="pnote" placeholder="Not (ör. dekont no, banka)" style="flex:1" /><button class="primary" id="activate">Aboneliği aç</button></div>
-      <p class="muted small">Tutar boşsa plan fiyatı × ay yazılır. Fatura için ödemeyi muhasebenize de işleyin.</p>
+      <p class="muted small">Tutar boşsa plan fiyatı × ay yazılır (tek seferlik pakette paket fiyatı; ay seçimi yok sayılır, paket bugünden başlar). Fatura için ödemeyi muhasebenize de işleyin.</p>
     </div>
     <h3>Diğer işlemler</h3>
     <div class="row">
@@ -256,7 +257,8 @@ async function openUser(id, note) {
   $("#close").onclick = () => (box.hidden = true);
   $("#activate").onclick = () => {
     const months = Number($("#months").value), plan = $("#plan").value, amount = $("#amount").value;
-    if (!confirm(`${u.email} için ${months} ay ${plan} aboneliği açılsın mı?`)) return;
+    const pk = plans.find((p) => p.id === plan && p.oneTime);
+    if (!confirm(pk ? `${u.email} için ${pk.label} (tek seferlik, ${pk.days || 90} gün) açılsın mı?${u.status === "active" ? " Mevcut abonelik/paket bunun yerine geçer." : ""}` : `${u.email} için ${months} ay ${plan} aboneliği açılsın mı?`)) return;
     act(() => api(`/api/admin/users/${id}/activate`, { plan, months, amount: amount === "" ? undefined : Number(amount), note: $("#pnote").value }), "Abonelik açıldı. Kullanıcı uygulamada hemen görür.");
   };
   const cs = $("#cSync"); if (cs) cs.onclick = () => act(() => api(`/api/admin/billing/${id}/sync`, {}), (r) => `iyzico'dan okundu: ${CS[r.status] || r.status}, ${r.paid} yeni ödeme.`);
@@ -270,6 +272,7 @@ async function openUser(id, note) {
     if (why !== null) act(() => api(`/api/admin/users/${id}/update`, { freeze: true, freezeNote: why }), "Üyelik donduruldu.");
   };
   const c = $("#cancel"); if (c) c.onclick = () => { if (confirm(sub && ["active", "unpaid"].includes(sub.status) ? "Kartla otomatik yenileme hâlâ açık! Önce \"Otomatik yenilemeyi iptal et\" deyin, yoksa iyzico sonraki ay yine çeker. Yine de abonelik şimdi bitirilsin mi?" : "Abonelik şimdi bitirilsin mi?")) act(() => api(`/api/admin/users/${id}/update`, { cancelPlan: true }), "Abonelik bitirildi."); };
+  $("#kind").onclick = () => act(() => api(`/api/admin/users/${id}/update`, { kind: u.kind === "bireysel" ? "mimar" : "bireysel" }), "Hesap türü değişti.");
   $("#saveNote").onclick = () => act(() => api(`/api/admin/users/${id}/update`, { note: $("#unote").value }), "Not kaydedildi.");
 }
 
@@ -300,6 +303,18 @@ function planRow(p) {
     <td><textarea data-p="features" rows="3">${esc((p.features || []).join("\n"))}</textarea></td>
     <td style="text-align:center"><input type="radio" name="hl" data-p="highlight" ${p.highlight ? "checked" : ""} /></td>
     <td><button class="danger" data-del title="Planı sil">×</button></td></tr>`;
+}
+function pkgRow(p) {
+  return `<tr>
+    <td><input data-p="label" value="${esc(p.label)}" /><input data-p="id" value="${esc(p.id)}" class="small muted" title="Kimlik (değiştirmeyin: satılan paketler buna bağlı)" style="margin-top:4px" /></td>
+    <td><input data-p="priceTry" type="number" min="0" value="${p.priceTry}" /></td>
+    <td><input data-p="generate" type="number" min="1" value="${p.generate}" title="İlk tasarım dahil. Revize = bu sayı − 1" /></td>
+    <td><input data-p="render" type="number" min="0" value="${p.render}" /></td>
+    <td><input data-p="days" type="number" min="1" value="${p.days || 90}" /></td>
+    <td><input data-p="newProjects" type="number" min="1" value="${p.newProjects || 2}" title="Kaç kez sıfırdan proje başlatılabilir" /></td>
+    <td style="text-align:center"><input type="checkbox" data-p="video" ${p.video ? "checked" : ""} /></td>
+    <td><textarea data-p="features" rows="3">${esc((p.features || []).join("\n"))}</textarea></td>
+    <td><button class="danger" data-del title="Paketi sil">×</button></td></tr>`;
 }
 async function loadSettings(note) {
   S = await api("/api/admin/settings");
@@ -351,6 +366,9 @@ async function loadSettings(note) {
     ${box("plans", `Abonelik planları <span class="src ${pl.source}">${pl.source === "none" ? "Varsayılan" : SRC[pl.source]}</span>${pl.source === "panel" ? `<button class="lnk" data-reset="PLANS_JSON">varsayılana dön</button>` : ""}`, "Aylık fiyat (TL) ve dönem başına haklar. Yeni fiyat bundan sonraki ödemelerde geçerli; haklar mevcut abonelerde de hemen değişir. Aboneliği olan bir planı silmeyin. Öne çıkan plan sitede vurgulanır.",
       `<div class="wrap"><table class="plans"><thead><tr><th>Plan</th><th>TL/ay</th><th>Üretim</th><th>Render</th><th>Özellikler (satır satır)</th><th>Öne çıkan</th><th></th></tr></thead><tbody id="planRows">${S.plans.map(planRow).join("")}</tbody></table></div>`,
       `<button id="addPlan">Plan ekle</button>`)}
+    ${box("pkgs", `Bireysel paketler (tek seferlik) <span class="src ${item("PACKAGES_JSON").source}">${item("PACKAGES_JSON").source === "none" ? "Varsayılan" : SRC[item("PACKAGES_JSON").source]}</span>${item("PACKAGES_JSON").source === "panel" ? `<button class="lnk" data-reset="PACKAGES_JSON">varsayılana dön</button>` : ""}`, "Ev sahiplerine tek ödemeyle satılan paketler. Haklar paket süresince bir kez verilir, aylık yenilenmez. Üretim = ilk tasarım + revizeler (ör. 11 = 1 tasarım + 10 revize). \"Yeni proje\": paketle kaç kez sıfırdan proje başlatılabilir (tek ev için 2: bir kez baştan başlama). Tüm paketleri silip kaydederseniz paket satışı kapanır. Maliyet çalışması (Aralık 2026): 11 üretim + 20 render + 1 video en kötü durumda ≈ 8,4 $.",
+      `<div class="wrap"><table class="plans"><thead><tr><th>Paket</th><th>TL (tek)</th><th>Üretim</th><th>Render</th><th>Gün</th><th>Yeni proje</th><th>Video</th><th>Özellikler (satır satır)</th><th></th></tr></thead><tbody id="pkgRows">${(S.packages || []).map(pkgRow).join("")}</tbody></table></div>`,
+      `<button id="addPkg">Paket ekle</button>`)}
     <section class="set" id="adm"><h2>Yönetici hesabı</h2>
       <p class="muted small">${S.adminUser ? `Kullanıcı adı: <b>${esc(S.adminUser)}</b>.` : "Henüz kullanıcı adı tanımlanmadı."} ${S.tokenLogin ? "Eski tek parola (ADMIN_TOKEN) hâlâ açık; burada parola belirleyince kapanır." : ""} Parola değişince diğer cihazlardaki oturumlar kapanır.</p>
       <div class="grid">
@@ -372,6 +390,15 @@ async function loadSettings(note) {
   };
   V.querySelectorAll("[data-save]").forEach((b) => (b.onclick = () => {
     const id = b.dataset.save;
+    if (id === "pkgs") {
+      const rows = [...V.querySelectorAll("#pkgRows tr")].map((tr) => {
+        const g = (k) => tr.querySelector(`[data-p="${k}"]`);
+        return { id: g("id").value.trim() || g("label").value.trim().toLocaleLowerCase("tr").replace(/[^a-z0-9]+/g, "-"), label: g("label").value.trim(), priceTry: Number(g("priceTry").value), generate: Number(g("generate").value), render: Number(g("render").value), days: Number(g("days").value) || 90, newProjects: Number(g("newProjects").value) || 2, video: g("video").checked, seats: 1, oneTime: true, features: g("features").value.split("\n").map((x) => x.trim()).filter(Boolean) };
+      });
+      if (new Set(rows.map((r) => r.id)).size !== rows.length) return msg("pkgs", "Paket kimlikleri farklı olmalı.", true);
+      if (!rows.length && !confirm("Tüm paketler silinecek ve bireysel paket satışı kapanacak. Devam edilsin mi?")) return;
+      return save("pkgs", { PACKAGES_JSON: JSON.stringify(rows) });
+    }
     if (id !== "plans") { const c = changed(id); return Object.keys(c).length ? save(id, c) : msg(id, "Değişiklik yok."); }
     const rows = [...V.querySelectorAll("#planRows tr")].map((tr) => {
       const g = (k) => tr.querySelector(`[data-p="${k}"]`);
@@ -396,6 +423,8 @@ async function loadSettings(note) {
   }));
   $("#addPlan").onclick = () => $("#planRows").insertAdjacentHTML("beforeend", planRow({ id: "", label: "", priceTry: 0, generate: 0, render: 0, features: [] }));
   $("#planRows").onclick = (e) => { if (e.target.matches("[data-del]")) e.target.closest("tr").remove(); };
+  $("#addPkg").onclick = () => $("#pkgRows").insertAdjacentHTML("beforeend", pkgRow({ id: "", label: "", priceTry: 0, generate: 11, render: 20, days: 90, newProjects: 2, video: true, features: [] }));
+  $("#pkgRows").onclick = (e) => { if (e.target.matches("[data-del]")) e.target.closest("tr").remove(); };
   $("#aSave").onclick = async () => {
     if ($("#aNew").value !== $("#aNew2").value) return msg("adm", "Yeni parolalar aynı değil.", true);
     try {

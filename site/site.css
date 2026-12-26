@@ -238,3 +238,8 @@ footer .credit { flex-basis: 100%; margin: 0; color: #8c8274; }
   .render { padding-bottom: 88px !important; }
   .final { min-height: 60vh; }
 }
+
+/* Ev sahipleri (tek seferlik paket) */
+.owners { background: var(--panel); }
+.owners .plans { justify-content: center; }
+.owners .plan { max-width: 440px; margin-inline: auto; }
