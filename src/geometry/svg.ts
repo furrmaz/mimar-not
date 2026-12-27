@@ -8,6 +8,7 @@ import { entranceWalk, parkingFit, sitePool, zoningCheck } from "./zoning";
 import type { OfficeInfo } from "../office";
 import { furnishFloor, furnitureSymbol, type Prim } from "./furniture";
 import { legacyStairInfo, stairGeom, type StairInfo } from "./stair";
+import { cadPlanSVG } from "./cad";
 import { facadeFaces, floorRects, openingDepth, openingOnFacade, slabSpansAtX, spansAtX } from "./massing";
 
 const S = 50; // px / m
@@ -133,6 +134,12 @@ export function planSVG(L: BuildingLayout, floor: FloorLayout, program: Program,
 
   parts.push(text(16, 26, `${program.projectName} — ${floor.name}`, 18, { anchor: "start", weight: 600 }));
   parts.push(text(16, 44, `Kat planı · ölçek ≈ 1:${Math.round(100 * (50 / S))} · kot ${floor.z >= 0 ? "+" : ""}${f2(floor.z)}`, 11, { anchor: "start", fill: THIN }));
+  // Profesyonel paneldeki CAD çizimi: plan çizime açıldıysa otomatik plan yerine yalnız çizim
+  const cad = opts.thumb ? null : cadPlanSVG(program, floor.level, { X, Y, S });
+  if (cad?.exploded) {
+    parts.push(cad.svg);
+    return svgDoc(Wm * S, Dm * S + titleH, parts.join(""), { title: `${floor.name} planı`, no: `A-${100 + floor.level}`, scale: "1/100" });
+  }
 
   // Dış mekânlar
   for (const o of floor.outdoor) {
@@ -298,6 +305,7 @@ export function planSVG(L: BuildingLayout, floor: FloorLayout, program: Program,
   }
   // Sokak / bahçe etiketi
   parts.push(text(X(L.W / 2), Y0 + 2.45 * S, "SOKAK CEPHESİ", 10, { fill: THIN, weight: 600 }));
+  if (cad) parts.push(cad.svg);
 
   return svgDoc(Wm * S, Dm * S + titleH, parts.join(""), { title: `${floor.name} planı`, no: `A-${100 + floor.level}`, scale: "1/100" });
 }
