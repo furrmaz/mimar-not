@@ -28,6 +28,8 @@ export interface PlacedRoom {
   band: "front" | "hall" | "back";
   /** Apartmanda ait olduğu daire */
   unit?: string;
+  /** Pencereli (holün karşısındaki) duvar; yoksa banttan çıkarılır (ön bant: n, arka bant: s) */
+  facade?: "n" | "s" | "w" | "e";
   /** Döşemesi olmayan hacim (galeri boşluğu): alt kattaki mekân çift yüksekliklidir */
   void?: boolean;
 }
@@ -118,6 +120,10 @@ export interface BuildingLayout {
   /** İkinci (korunumlu) kaçış merdiveni: yapı yüksekliği 21,50 m'yi aşan apartmanlarda çekirdeğin öbür ucunda */
   stair2?: Rect | null;
   stair2Info?: StairInfo;
+  /** Plan döndürülmüş: koridor sokaktan bahçeye (y yönünde) uzanır; hallBand bu durumda x aralığıdır (y → x) */
+  rotated?: boolean;
+  /** Plan aramasının seçtiği iç ayarlar (mimar düzenlerken design.planKnobs olarak korunur) */
+  knobs?: HouseKnobs;
   /** Uygulanan kütle artikülasyonu (yoksa sade dikdörtgen kutu) */
   massing?: { features: MassFeature[]; notes: string[] };
 }
@@ -251,7 +257,7 @@ function bestHouseLayout(program: Program, design: DesignOptions): BuildingLayou
   const spec = effectiveMassing(program, design);
   const gl = groundLevelOf(program);
   const build = (k: HouseKnobs) => {
-    const L = houseLayout(program, design, k);
+    const L = k.rotate ? rotatedHouse(program, design, k) : houseLayout(program, design, k);
     if (L && spec.features.length) {
       const r = applyMassing(L, program, spec, { ext: EXT, int: INT, groundLevel: gl, cutWalls: cutWallLines, subtract: subtractOpenings });
       if (!L.massing && r.notes.length) L.massing = { features: [], notes: r.notes };
@@ -259,10 +265,28 @@ function bestHouseLayout(program: Program, design: DesignOptions): BuildingLayou
     return L;
   };
   const problems = (L: BuildingLayout) => L.floors.reduce((s, f) => s + floorProblems(L, f, gl).length, 0);
-  const base = build({});
-  if (!base || design.frontDepth != null || Object.keys(design.cols ?? {}).length) return base;
-  let best = base, bestKnobs: HouseKnobs = {}, bestCost = layoutFit(base);
-  if (bestCost < 0.5) return base;
+  const edited = design.frontDepth != null || Object.keys(design.cols ?? {}).length > 0;
+  let base = build({});
+  let baseKnobs: HouseKnobs = {};
+  if (!base && !edited) {
+    // çift bant sığmıyor (sığ ya da dar oturumda merdiven + iki oda sırası): tek bant / döndürülmüş plan
+    const fp = program.footprint;
+    for (const k of [{ single: true }, { single: true, noEnd: true }, ...(fp.width < 9.6 || fp.depth > 12 ? [{ rotate: true }, { rotate: true, noEnd: true }, { rotate: true, single: true }] : [])] as HouseKnobs[]) {
+      const L = build(k);
+      if (L && (!base || layoutFit(L) < layoutFit(base))) { base = L; baseKnobs = k; }
+    }
+  }
+  if (edited && design.planKnobs) {
+    // mimar düzenlediyse aramanın seçtiği plan korunur (sütun sınırları o plana göredir)
+    const L = build(design.planKnobs);
+    if (L) { L.knobs = design.planKnobs; return L; }
+  }
+  if (!base || edited) return base;
+  let best = base, bestKnobs: HouseKnobs = baseKnobs, bestCost = layoutFit(base);
+  if (bestCost < 0.5) {
+    if (Object.keys(baseKnobs).length) base.knobs = baseKnobs;
+    return base;
+  }
   const baseProblems = problems(base);
   const tryK = (k: HouseKnobs) => {
     const L = build(k);
@@ -272,7 +296,14 @@ function bestHouseLayout(program: Program, design: DesignOptions): BuildingLayou
     if (c < bestCost - 0.5 && problems(L) <= baseProblems) { best = L; bestKnobs = k; bestCost = c; return true; }
     return false;
   };
-  for (const noEnd of [false, true]) for (const shareBias of [0, -0.12, -0.06, 0.06, 0.12]) if (noEnd || shareBias) tryK({ noEnd, shareBias });
+  if (!baseKnobs.single && !baseKnobs.rotate) for (const noEnd of [false, true]) for (const shareBias of [0, -0.12, -0.06, 0.06, 0.12]) if (noEnd || shareBias) tryK({ noEnd, shareBias });
+  // sığ oturum: tek oda bandı + arka cephe boyunca hol
+  if (base.D < 9.6) for (const noEnd of [false, true]) tryK({ single: true, noEnd });
+  // dar ya da derin oturum: koridor sokaktan bahçeye (plan döndürülür)
+  if (base.W < 8.5 || base.D > 12.5 || base.D / base.W > 1.25) {
+    for (const noEnd of [false, true]) for (const shareBias of [0, -0.08, 0.08]) tryK({ rotate: true, noEnd, shareBias });
+    if (base.W < 9.6) for (const noEnd of [false, true]) tryK({ rotate: true, single: true, noEnd });
+  }
   // oda taşımaları: her turda en çok iyileştiren tek taşıma
   for (let round = 0; round < 3 && bestCost >= 0.5; round++) {
     const k0 = bestKnobs, from = best;
@@ -301,6 +332,7 @@ function bestHouseLayout(program: Program, design: DesignOptions): BuildingLayou
     });
     if (!improved) break;
   }
+  if (Object.keys(bestKnobs).length) best.knobs = bestKnobs;
   return best;
 }
 
@@ -914,7 +946,8 @@ function placeBandDeep(
     const fmin = facade.map((f) => (MIN_WIDTH[f.type] ?? 2.6) * (f.type === "antre" ? 1.05 : 0.85));
     const inn = facade.map(innerNeed);
     let k = 1;
-    for (let it = 0; it < 30 && facade.reduce((t, f, i) => t + Math.max(inn[i], fmin[i] * k), 0) > band.w; it++) k *= 0.97;
+    // cephe odası asgarisi en çok %20 küçülür (bir yatak odası 0,9 m'ye inmesin), kalan açık bütün sütunlara orantılı paylaşılır
+    for (let it = 0; it < 30 && k > 0.8 && facade.reduce((t, f, i) => t + Math.max(inn[i], fmin[i] * k), 0) > band.w; it++) k *= 0.97;
     mins = facade.map((f, i) => Math.max(inn[i], fmin[i] * k));
     const m2 = mins.reduce((t, v) => t + v, 0);
     if (m2 > band.w) mins = mins.map((v) => (v * band.w) / m2);
@@ -1662,12 +1695,87 @@ function pickCut(floors: FloorLayout[], W: number, x0: number) {
 
 const CORRIDOR = 1.25;
 
+/** Oturumu döndürülmüş (en ↔ derinlik) programla yerleşim kurar ve planı köşegene göre aynalar (x ↔ y).
+ *  Sonuçta koridor sokaktan bahçeye uzanır; antre ve merdiven sokak cephesine gelir, uçtaki salon bahçe cephesine.
+ *  Giriş kapısı sokak cephesinde değilse, garaj varsa ya da kütle oyumu bant düzenini değiştiriyorsa aday reddedilir. */
+function rotatedHouse(program: Program, design: DesignOptions, knobs: HouseKnobs): BuildingLayout | null {
+  const spec = effectiveMassing(program, design);
+  if (spec.features.some((f) => ["on_konsol", "arka_konsol", "kaydirilmis_kutu", "yan_konsol", "kose_oyugu", "ust_kat_teras", "galeri"].includes(f))) return null;
+  if (program.floors.some((f) => f.rooms.some((r) => r.type === "garaj" && !isParking(r)))) return null;
+  const swapped: Program = { ...program, footprint: { ...program.footprint, width: program.footprint.depth, depth: program.footprint.width } };
+  const T = houseLayout(swapped, design, { ...knobs, rotate: false });
+  if (!T) return null;
+  const L = transposeLayout(T);
+  const gl = groundLevelOf(program);
+  const g = L.floors.find((f) => f.level === gl);
+  if (!g) return null;
+  // giriş: sokak cephesine (y = 0) bakan antre kenarından
+  const antre = g.rooms.find((r) => r.type === "antre");
+  const ents = g.openings.filter((o) => o.kind === "entrance" && o.width < 2.2);
+  if (antre && near(antre.rect.y, 0) && antre.rect.w >= 1.3) {
+    for (const o of ents) g.openings.splice(g.openings.indexOf(o), 1);
+    const a = antre.rect.x, b = antre.rect.x + antre.rect.w;
+    for (let i = g.openings.length - 1; i >= 0; i--) {
+      const o = g.openings[i];
+      if (o.exterior && o.orient === "h" && near(o.line, 0) && o.center > a && o.center < b) g.openings.splice(i, 1);
+    }
+    g.openings.push({ id: `L${gl}-gr-r`, kind: "entrance", orient: "h", line: 0, center: round2((a + b) / 2), width: 1.0, sill: 0, head: 2.2, exterior: true, swing: 1 });
+    g.walls = subtractOpenings(g.wallLines, g.openings);
+  } else if (!ents.some((o) => o.orient === "h" && near(o.line, 0))) return null;
+  // balkon / teras: döndürmede yan cepheye düşüyordu; bahçe cephesinde yaşama mahalli varsa oraya taşınır
+  for (const f of L.floors) {
+    if (!f.outdoor.length || f.outdoor.some((o) => o.carved)) continue;
+    const good = f.rooms.some((p) => p.band !== "hall" && near(p.rect.y + p.rect.h, L.D) && ["salon", "ebeveyn", "yemek", "yatak", "cocuk", "misafir", "calisma"].includes(p.type));
+    if (!good) return null;
+    const rooms = f.outdoor.map((o) => ({ name: o.name, type: o.type, zone: "dis", area: o.area, note: "" }) as Room);
+    for (let i = f.openings.length - 1; i >= 0; i--) {
+      const o = f.openings[i];
+      if (o.kind === "balconyDoor") f.openings[i] = { ...o, kind: "window", sill: 0.9, width: round2(Math.min(o.width, 1.8)) };
+    }
+    let k = 0;
+    f.outdoor = placeOutdoors(rooms, f.rooms, f.openings, L.W, L.D, (p) => `L${f.level}-r${p}${k++}`);
+    f.walls = subtractOpenings(f.wallLines, f.openings);
+  }
+  L.rotated = true;
+  return L;
+}
+
+const tr = (r: Rect): Rect => ({ x: r.y, y: r.x, w: r.h, h: r.w });
+const tOrient = (o: "h" | "v"): "h" | "v" => (o === "h" ? "v" : "h");
+const SIDE_T: Record<Side, Side> = { front: "left", left: "front", back: "right", right: "back" };
+
+/** Planı x = y köşegenine göre aynalar (bütün geometri). */
+function transposeLayout(T: BuildingLayout): BuildingLayout {
+  const floors = T.floors.map((f): FloorLayout => ({
+    ...f,
+    rooms: f.rooms.map((r) => ({ ...r, rect: tr(r.rect), facade: r.band === "front" ? "w" : r.band === "back" ? "e" : undefined })),
+    openings: f.openings.map((o) => ({ ...o, orient: tOrient(o.orient) })),
+    walls: f.walls.map((w) => ({ ...w, orient: tOrient(w.orient) })),
+    wallLines: f.wallLines.map((w) => ({ ...w, orient: tOrient(w.orient) })),
+    outdoor: f.outdoor.map((o) => ({ ...o, rect: tr(o.rect), rails: o.rails?.map((sd) => SIDE_T[sd]) })),
+    voids: f.voids?.map(tr),
+    openEdges: f.openEdges?.map((e) => ({ ...e, orient: tOrient(e.orient) })),
+    rails: f.rails?.map((e) => ({ ...e, orient: tOrient(e.orient) })),
+    cols: [],
+    stairs: f.stairs?.map(tr),
+    furniture: undefined,
+  }));
+  const stair = T.stair ? tr(T.stair) : null;
+  const L: BuildingLayout = {
+    ...T, W: T.D, D: T.W, floors, stair,
+    stairInfo: T.stairInfo ? { ...T.stairInfo, axis: T.stairInfo.axis === "x" ? "y" : "x" } : undefined,
+    cutX: 0,
+  };
+  L.cutX = pickCut(floors, L.W, 0);
+  return L;
+}
+
 /** Kütle oyumu için banda konan yer tutucu mahal (yerleşimden sonra dış mekâna çevrilir). */
 export const POCKET = { court: "__avlu__", terrace: "__teras__", gallery: "__galeri__" } as const;
 export const isPocket = (r: { name: string }) => r.name.startsWith("__");
 
 /** Yerleşim motorunun iç ayarları: en iyi planı bulmak için denenir (mimarın ayarı değildir). */
-export interface HouseKnobs {
+export interface HouseKnobs extends NonNullable<DesignOptions["planKnobs"]> {
   /** ön bant payına eklenen (−0.15 … +0.15) */
   shareBias?: number;
   /** boydan boya uç salon kullanılmasın */
@@ -1676,6 +1784,13 @@ export interface HouseKnobs {
   moves?: Record<number, string[]>;
   /** kat sırası → oda dizilişi ters çevrilecek bantlar (ıslak hacimleri alt kattakilerin üstüne getirmek için) */
   flipBands?: Record<number, ("front" | "back")[]>;
+  /** Tek bant (sığ oturum, derinlik < ≈ 9 m): bütün odalar sokak tarafında tek sırada, hol arka cephe boyunca.
+   *  Çift bantta 6,7 m derinlikten 2,3 m'lik iki oda sırası çıkıyordu; tek bantta oda sırası ≈ 5,5 m derinliğinde
+   *  bölünür (cephede yaşama mahalleri, hol tarafında ıslak hacimler). */
+  single?: boolean;
+  /** Plan 90° döndürülür (dar ya da çok derin oturum): koridor sokaktan bahçeye boyuna uzanır, odalar iki yan
+   *  cepheden ışık alır, salon bahçe cephesinde boydan boya. Giriş sokak cephesinde kalır. */
+  rotate?: boolean;
 }
 
 function houseLayout(program: Program, design: DesignOptions, knobs: HouseKnobs = {}): BuildingLayout | null {
@@ -1698,6 +1813,7 @@ function houseLayout(program: Program, design: DesignOptions, knobs: HouseKnobs 
   const H = program.floorHeight;
   const multi = program.floors.length > 1;
   if (W < 6 || D < 6.5) return null;
+  if (knobs.single && (wantCourt || wantTerrace || wantGallery)) return null;
   const hallDepth = multi ? CORRIDOR : 1.2;
   const adj = program.adjacencies ?? [];
   const parking = program.floors.flatMap((f) => f.rooms.filter(isParking)).map((r) => {
@@ -1744,9 +1860,10 @@ function houseLayout(program: Program, design: DesignOptions, knobs: HouseKnobs 
     return { room: cand, w };
   });
   // Bantları dengele: arka banda merdiven de yazılır; ağır banttan hafife, en çok iyileştiren odayı taşı
-  assignments.forEach((a) => { rebalance(a, sc ? stairArea : 0, adj); orderSuite(a); });
+  if (knobs.single) assignments.forEach((a) => { a.front.push(...a.back.splice(0)); orderSuite(a); });
+  else assignments.forEach((a) => { rebalance(a, sc ? stairArea : 0, adj); orderSuite(a); });
   // denenen oda taşımaları (en iyi plan araması)
-  if (knobs.moves) assignments.forEach((a, i) => {
+  if (knobs.moves && !knobs.single) assignments.forEach((a, i) => {
     for (const name of knobs.moves![i] ?? []) {
       const inF = a.front.findIndex((r) => r.name === name);
       const [from, to] = inF >= 0 ? [a.front, a.back] : [a.back, a.front];
@@ -1772,7 +1889,11 @@ function houseLayout(program: Program, design: DesignOptions, knobs: HouseKnobs 
   let frontDepth = round2(avail * Math.min(0.7, Math.max(0.3, Math.min(0.62, Math.max(0.38, share)) + (knobs.shareBias ?? 0))));
   if (design.frontDepth != null) frontDepth = round2(Math.min(avail - 2.4, Math.max(2.4, design.frontDepth)));
   let stairBand: "front" | "back" = "back";
-  if (sc) {
+  if (knobs.single) {
+    frontDepth = round2(avail);
+    stairBand = "front";
+    if (sc && frontDepth < sc.len) return null;
+  } else if (sc) {
     if (avail - frontDepth < sc.len) {
       if (avail - sc.len >= 2.5) frontDepth = round2(avail - sc.len);
       else if (frontDepth >= sc.len && avail - frontDepth >= 2.4) stairBand = "front";
@@ -1833,7 +1954,7 @@ function houseLayout(program: Program, design: DesignOptions, knobs: HouseKnobs 
 
 
   // Sütunlar asgari genişliklerine sığmıyorsa küçük hacimleri öbür banda taşı
-  assignments.forEach((a, i) => {
+  if (!knobs.single) assignments.forEach((a, i) => {
     const xEnd = W - (ends[i]?.w ?? 0);
     const fw = xEnd - (stair && stairBand === "front" ? stair.w : 0);
     const bw = xEnd - (stair && stairBand === "back" ? stair.w : 0);
@@ -1931,7 +2052,7 @@ function houseFloor(level: number, name: string, asg: Assignment, end: { room: R
   if (front.length) { const cs = colSpec("front"); if (ctx.noDeep || !placeBandDeep(front, frontRect, "front", placed, id, hallBand.y, cs)) placeBand(front, frontRect, "front", placed, id, hallBand.y, cs); }
   else placed.push(fillerRoom(level < 0 ? "Depo" : "Boş Alan", frontRect, "front", id));
   if (back.length) { const cs = colSpec("back"); if (ctx.noDeep || !placeBandDeep(back, backRect, "back", placed, id, by, cs)) placeBand(back, backRect, "back", placed, id, by, cs); }
-  else placed.push(fillerRoom(level < 0 ? "Depo" : "Boş Alan", backRect, "back", id));
+  else if (backRect.h >= 0.5) placed.push(fillerRoom(level < 0 ? "Depo" : "Boş Alan", backRect, "back", id));
   if (end) {
     const r = end.room;
     placed.push({ id: id(r.type), name: r.name, type: r.type, zone: r.zone, requestedArea: r.area, rect: { x: xEnd, y: 0, w: endW, h: D }, band: "front" });

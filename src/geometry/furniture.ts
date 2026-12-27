@@ -100,7 +100,7 @@ const ESSENTIAL = new Set<FurnitureKind>(["bed", "wc", "basin", "counter", "hob"
 
 type Side4 = Furniture["facing"];
 /** Odanın varsayılan "arka" duvarı: holün karşısındaki (cephe) duvar */
-export const defaultBack = (r: PlacedRoom): Side4 => (r.band === "front" ? "n" : "s");
+export const defaultBack = (r: PlacedRoom): Side4 => r.facade ?? (r.band === "front" ? "n" : "s");
 
 /**
  * Oda tipine göre yerleşim şablonu. back: şablonun "arka" duvarı (yatak başı, kanepe sırtı, tezgâh bu duvara yaslanır).
