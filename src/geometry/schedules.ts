@@ -126,7 +126,7 @@ export function roomScheduleSVG(L: BuildingLayout, program: Program): string {
 
 export function openingScheduleSVG(L: BuildingLayout, program: Program): string {
   const rows = openingSchedule(L, program);
-  return tableSVG(`${program.projectName} — Kapı ve pencere listesi`, `${rows.reduce((s, r) => s + r.count, 0)} doğrama, ${rows.length} tip · ölçüler kaba yapı boşluğudur (cm)`,
+  return tableSVG(`${program.projectName} — Kapı ve pencere listesi`, `${rows.reduce((s, r) => s + r.count, 0)} doğrama, ${rows.length} tip · kapılarda net geçiş genişliği (PAİY md. 39), pencerelerde kaba yapı boşluğu (cm); kapı kasası için duvar boşluğu ≈ 15 cm geniş bırakılır`,
     [
       { label: "Tip", w: 0.6 }, { label: "Cins", w: 1.4 }, { label: "En × Boy (cm)", w: 1.2, align: "middle" }, { label: "Denizlik cm", w: 0.9, align: "end" }, { label: "Adet", w: 0.6, align: "end" },
       { label: "Katlar", w: 2 }, { label: "Malzeme ve özellik", w: 4.2 },

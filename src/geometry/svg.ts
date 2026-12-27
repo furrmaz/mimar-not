@@ -22,11 +22,18 @@ const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 // ---------------------------------------------------------------- ANTET
 export interface SheetMeta { title: string; no: string; scale: string }
 let office: OfficeInfo = { office: "", architect: "", regNo: "", contact: "" };
-let antetProject = { name: "", client: "", date: "" };
-/** Antet kutusu bilgileri; çizimler üretilmeden önce uygulama çağırır. */
-export function setAntet(o: OfficeInfo, project: { name: string; client: string; date: string }) {
+let antetProject = { name: "", client: "", date: "", parcel: "" };
+/** Antet kutusu bilgileri; çizimler üretilmeden önce uygulama çağırır. parcel: "İl / İlçe · Ada 12 Parsel 3" */
+export function setAntet(o: OfficeInfo, project: { name: string; client: string; date: string; parcel?: string }) {
   office = o;
-  antetProject = project;
+  antetProject = { parcel: "", ...project };
+}
+/** Ruhsat setinde paftalar sırayla numaralanır (MIM-03 …): f içinde üretilen paftanın antedine bu no yazılır */
+let noOverride: string | null = null;
+export function withSheetNo<T>(no: string, f: () => T): T {
+  const prev = noOverride;
+  noOverride = no;
+  try { return f(); } finally { noOverride = prev; }
 }
 const ANTET_H = 74;
 
@@ -36,10 +43,11 @@ function antet(w: number, y: number, m: SheetMeta) {
     // [genişlik payı, etiket, değer, yazı boyu]
     [3.6, office.office || "Mimarlık ofisi", [office.architect, office.regNo && `Sicil ${office.regNo}`].filter(Boolean).join(" · ") || "Mimar", 12],
     [3, "Proje", `${antetProject.name}${antetProject.client ? " · " + antetProject.client : ""}`, 12],
+    ...(antetProject.parcel ? [[2.6, "Yer", antetProject.parcel, 11] as [number, string, string, number]] : []),
     [2.4, "Pafta", m.title, 12],
     [1, "Ölçek", m.scale, 11],
     [1.2, "Tarih", antetProject.date, 11],
-    [0.9, "Pafta no", m.no, 13],
+    [0.9, "Pafta no", noOverride ?? m.no, 13],
   ];
   const tot = cells.reduce((s, c) => s + c[0], 0);
   const out: string[] = [`<g><rect x="${x0}" y="${y}" width="${x1 - x0}" height="${h}" fill="#fff" stroke="${INK}" stroke-width="1"/>`];
@@ -52,7 +60,7 @@ function antet(w: number, y: number, m: SheetMeta) {
     const maxChars = Math.max(6, Math.floor((cw - 14) / (fit * 0.56)));
     const v = value.length > maxChars ? value.slice(0, maxChars - 1) + "…" : value;
     out.push(text(x + 7, y + 15, label.toLocaleUpperCase("tr"), 8, { anchor: "start", fill: THIN, weight: 600 }));
-    out.push(text(x + 7, y + 36, v, Math.round(fit * 10) / 10, { anchor: "start", weight: i === 0 || i === 5 ? 700 : 500 }));
+    out.push(text(x + 7, y + 36, v, Math.round(fit * 10) / 10, { anchor: "start", weight: i === 0 || i === cells.length - 1 ? 700 : 500 }));
     if (i === 0 && office.contact) out.push(text(x + 7, y + 51, office.contact.slice(0, maxChars + 8), 8, { anchor: "start", fill: THIN }));
     x += cw;
   });

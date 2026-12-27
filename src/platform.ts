@@ -3,6 +3,7 @@
 // doğrudan cihazdan çağrılır; anahtarlar yalnız bu cihazda (tarayıcı/uygulama deposu) saklanır.
 import type { GenerateRequest, GenerateResult } from "./shared/generate";
 import type { RenderRequest } from "./shared/render";
+import type { ZoningRead, ZoningReadRequest } from "./shared/zoningdoc";
 import { renderVideoWithHiggsfield, type VideoRenderRequest } from "./shared/videorender";
 import { desktop } from "./desktop";
 import { CloudError, cloudConfigured, req as cloudReq, requestAccountDialog, runJob, signedIn } from "./cloud";
@@ -81,6 +82,34 @@ export async function callGenerate(body: GenerateRequest, signal?: AbortSignal):
   if (res.status === 401 && cloudConfigured()) { requestAccountDialog(); throw new ApiError(LOGIN_MSG, null, 401); }
   if (!res.ok) throw new ApiError(data.error ?? `Sunucu hatası (${res.status})`, data.raw, res.status);
   return data as GenerateResult;
+}
+
+/** İmar durumu belgesini (fotoğraf / PDF) yapay zekâyla okur. */
+export async function callReadZoning(body: ZoningReadRequest, signal?: AbortSignal): Promise<ZoningRead> {
+  if (signedIn()) {
+    try { return await cloudReq<ZoningRead>("/api/read-zoning", { method: "POST", json: body, signal }); }
+    catch (e) { if (e instanceof CloudError) throw new ApiError(e.message, e.raw, e.status); throw e; }
+  }
+  if (STANDALONE) {
+    const key = loadKeys().claude?.trim();
+    if (!key && cloudConfigured()) { requestAccountDialog(); throw new ApiError("Belgeyi okutmak için Planhane hesabınızla giriş yapın (sağ üstte Hesap).", null, 401); }
+    if (!key) throw new ApiError("Claude API anahtarı girilmemiş. Sağ üstteki Ayarlar'dan anahtarınızı girin.", null, 401);
+    const [{ default: Anthropic }, { readZoningDoc }, { GenerateError }] = await Promise.all([import("@anthropic-ai/sdk"), import("./shared/zoningread"), import("./shared/generate")]);
+    const client = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true, fetch: webFetch(), maxRetries: 1, baseURL: testBase("claude") });
+    try { return (await readZoningDoc(client, body, { signal })).result; }
+    catch (e) { if (e instanceof GenerateError) throw new ApiError(e.message, e.raw, e.status); throw e; }
+  }
+  let res: Response;
+  try {
+    res = await fetch("api/read-zoning", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+  } catch (e) {
+    if ((e as Error).name === "AbortError") throw e;
+    throw new ApiError("Sunucuya ulaşılamadı.");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && cloudConfigured()) { requestAccountDialog(); throw new ApiError("Belgeyi okutmak için Planhane hesabınızla giriş yapın (sağ üstte Hesap).", null, 401); }
+  if (!res.ok) throw new ApiError(data.error ?? `Sunucu hatası (${res.status})`, data.raw, res.status);
+  return data as ZoningRead;
 }
 
 async function toDataUrl(f: typeof fetch, url: string): Promise<string | null> {

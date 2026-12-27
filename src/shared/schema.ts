@@ -138,6 +138,13 @@ export const ProgramSchema = z.object({
     orientation: z.string().describe("Cephe yönü / manzara, ör. 'Güney cephe bahçeye bakıyor'"),
     slope: z.number().nullable().optional().describe("Arsa eğimi (%), sokaktan arkaya doğru: arka taraf yükseliyorsa artı, alçalıyorsa eksi; düz ya da bilinmiyorsa 0"),
     lotBelowRoad: z.number().nullable().optional().describe("Arsa zemini yol (sokak) kotunun kaç metre altında: arsa yoldan aşağıdaysa / çukurdaysa / kazılıp boşaltılmışsa artı (ör. 'arsa yolun 5 m altında' → 5); yolla aynı kottaysa ya da bilinmiyorsa 0"),
+    il: z.string().nullable().optional().describe("Arsanın ili (ör. 'Kocaeli'); notlarda ya da imar belgesinde yoksa null"),
+    ilce: z.string().nullable().optional().describe("Arsanın ilçesi; yoksa null"),
+    mahalle: z.string().nullable().optional().describe("Mahalle; yoksa null"),
+    pafta: z.string().nullable().optional().describe("Tapu / imar paftası no; yoksa null"),
+    ada: z.string().nullable().optional().describe("Ada no; yoksa null"),
+    parsel: z.string().nullable().optional().describe("Parsel no; yoksa null"),
+    projectCode: z.string().nullable().optional().describe("İdarenin verdiği proje kodu (Dijital Proje Yönetmeliği EK-1); bilinmiyorsa null"),
   }),
   zoning: z.object({
     taks: z.number().nullable().describe("İmar durumundaki TAKS (taban alanı katsayısı); notlarda yoksa null"),
@@ -147,6 +154,9 @@ export const ProgramSchema = z.object({
     frontSetback: z.number().nullable().describe("Ön bahçe çekme mesafesi (m); yoksa null"),
     sideSetback: z.number().nullable().describe("Yan bahçe çekme mesafesi (m); yoksa null"),
     rearSetback: z.number().nullable().describe("Arka bahçe çekme mesafesi (m); yoksa null"),
+    regulation: z.enum(["paiy", "istanbul", "ankara", "izmir"]).nullable().optional().describe("Uygulanacak imar yönetmeliği: İstanbul, Ankara ve İzmir'de ilin kendi imar yönetmeliği (istanbul / ankara / izmir), diğer illerde Planlı Alanlar İmar Yönetmeliği (paiy); il bilinmiyorsa null"),
+    order: z.string().nullable().optional().describe("Yapı nizamı (ayrık, bitişik, blok); imar belgesinde yoksa null"),
+    planNotes: z.array(z.string()).nullable().optional().describe("İmar durumu belgesindeki tasarımı etkileyen plan notları (kısa maddeler); yoksa null"),
   }),
   footprint: z.object({
     width: z.number().describe("Bina oturum genişliği, sokak cephesi boyunca (m)"),

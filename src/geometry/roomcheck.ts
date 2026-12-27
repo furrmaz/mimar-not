@@ -1,6 +1,8 @@
-// Asgari mahal ölçüleri ön kontrolü (Planlı Alanlar İmar Yönetmeliği md. 29 esas alınarak sadeleştirilmiş; hol ve koridor ≥ 1,20 m).
+// Asgari mahal ölçüleri ön kontrolü: projenin yönetmelik profiline göre (PAİY md. 29, İstanbul / Ankara / İzmir imar
+// yönetmelikleri; ayrıntı permit.ts). Çalışma odası ve giriş holü için iyi uygulama sınırları.
 import type { BuildingLayout, PlacedRoom } from "./layout";
 import { floorFootprintArea } from "./massing";
+import { PROFILES, roomRule, type RegulationProfile } from "./permit";
 
 export interface RoomIssue {
   floor: string;
@@ -12,29 +14,21 @@ export interface RoomIssue {
 }
 
 interface Rule { area?: number; side?: number; label: string }
-const RULES: Partial<Record<PlacedRoom["type"], Rule>> = {
-  salon: { area: 12, side: 3.0, label: "Oturma odası" },
-  ebeveyn: { area: 9, side: 2.5, label: "Yatak odası" },
-  yatak: { area: 9, side: 2.5, label: "Yatak odası" },
-  cocuk: { area: 9, side: 2.5, label: "Yatak odası" },
-  misafir: { area: 9, side: 2.5, label: "Yatak odası" },
+const EXTRA: Partial<Record<PlacedRoom["type"], Rule>> = {
   calisma: { area: 7, side: 2.2, label: "Diğer oda" },
-  mutfak: { area: 5, side: 1.5, label: "Mutfak" },
-  banyo: { area: 3, side: 1.5, label: "Banyo" },
-  wc: { area: 1.2, side: 0.9, label: "WC" },
-  hol: { side: 1.2, label: "Hol / koridor" },
-  koridor: { side: 1.2, label: "Hol / koridor" },
   antre: { side: 1.1, label: "Giriş holü" },
 };
+const ruleFor = (prof: RegulationProfile, t: PlacedRoom["type"]): Rule | undefined =>
+  roomRule(prof, t) ?? (t === "hol" || t === "koridor" ? { side: prof.hall, label: "Hol / koridor" } : EXTRA[t]);
 
 const f = (v: number) => v.toFixed(2).replace(".", ",");
 
-export function roomChecks(L: BuildingLayout): RoomIssue[] {
+export function roomChecks(L: BuildingLayout, prof: RegulationProfile = PROFILES.paiy): RoomIssue[] {
   const out: RoomIssue[] = [];
   for (const fl of L.floors)
     for (const r of fl.rooms) {
       // "Geçiş (Oda)" şeridi odanın parçasıdır (aralarında duvar yok), koridor sayılmaz
-      const rule = r.type === "koridor" && r.name.startsWith("Geçiş") ? undefined : RULES[r.type];
+      const rule = r.type === "koridor" && r.name.startsWith("Geçiş") ? undefined : ruleFor(prof, r.type);
       const room = r.unit ? `${r.unit} · ${r.name}` : r.name;
       const area = r.rect.w * r.rect.h;
       const side = Math.min(r.rect.w, r.rect.h);

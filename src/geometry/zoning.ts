@@ -4,6 +4,7 @@ import type { Program } from "../shared/schema";
 import { buildLayout, isPool, type BuildingLayout } from "./layout";
 import { blockTypeKey, blockView, isMultiBlock } from "./blocks";
 import { floorFootprintArea } from "./massing";
+import { envelopeOverflow } from "./permit";
 
 export interface SiteBlock { name: string; index: number; L: BuildingLayout; x: number; y: number }
 
@@ -12,6 +13,10 @@ export interface Check {
   value: string;
   limit: string;
   ok: boolean | null; // null = sınır tanımlı değil
+  /** Mevzuat dayanağı */
+  ref?: string;
+  /** Ek açıklama (ör. zarf dışında kalan alan) */
+  note?: string;
 }
 
 export interface ZoningResult {
@@ -120,8 +125,19 @@ function zoningMulti(p: Program, L: BuildingLayout): ZoningResult {
 }
 
 const fmt = (v: number, d = 2) => v.toFixed(d);
+const REFS: Record<string, string> = {
+  TAKS: "İmar durumu · PAİY md. 4 (TAKS)",
+  "KAKS (emsal)": "İmar durumu · PAİY md. 22 (emsal)",
+  "Kat adedi": "İmar durumu",
+  "Bina yüksekliği": "İmar durumu · PAİY md. 25",
+  "Ön bahçe mesafesi": "İmar durumu · PAİY md. 23",
+  "Yan bahçe mesafesi": "İmar durumu · PAİY md. 23",
+  "Arka bahçe mesafesi": "İmar durumu · PAİY md. 23",
+  "Bloklar arası mesafe": "PAİY md. 23",
+};
 function chk(label: string, value: number, limit: number | null, unit = "", lessIsOk = true, d = 2): Check {
   return {
+    ref: REFS[label] ?? (label.includes("md. 41") ? "PAİY md. 41" : undefined),
     label,
     value: fmt(value, d) + unit,
     limit: limit == null ? "—" : (lessIsOk ? "≤ " : "≥ ") + fmt(limit, d) + unit,
@@ -161,6 +177,13 @@ export function zoningCheck(p: Program, L: BuildingLayout): ZoningResult {
     chk("Yan bahçe mesafesi", actual.side, setbacks.side, " m", false),
     chk("Arka bahçe mesafesi", actual.rear, setbacks.rear, " m", false),
   ];
+  // imar zarfı (yapı yaklaşma sınırı) aşımı: zarfın dışında kalan taban alanı
+  const ov = envelopeOverflow(L, actual, setbacks);
+  if (ov.area > 0.05) {
+    const c = checks.find((q) => q.ok === false && /bahçe/.test(q.label));
+    const len = (v: number) => (v < 1 ? `${fmt(v * 100, 0)} cm` : `${fmt(v, 2).replace(".", ",")} m`);
+    if (c) c.note = `Bina yapı yaklaşma sınırını ${[ov.front && `önde ${len(ov.front)}`, ov.side && `yanda ${len(ov.side)}`, ov.rear && `arkada ${len(ov.rear)}`].filter(Boolean).join(", ")} aşıyor: ${fmt(ov.area, 2).replace(".", ",")} m² zarfın dışında`;
+  }
   // Çıkmalar (PAİY md. 41): kapalı çıkma ≤ 1,50 m, altı ≥ 2,40 m, yan/arka çıkma parsel sınırına ≥ 3,00 m
   const ground = above[0];
   const cant = (ground?.outdoor ?? []).filter((o) => o.carved === "sundurma").map((o) => {

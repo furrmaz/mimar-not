@@ -7,6 +7,7 @@ import { renderWithHiggsfield, type HiggsfieldKeys } from "../src/shared/render"
 import { writeRenderPrompt } from "../src/shared/renderprompt";
 import { renderVideoWithHiggsfield } from "../src/shared/videorender";
 import { transcribeAudio, SttError, STT_MAX_BYTES, type SttKeys } from "../src/shared/stt";
+import { readZoningDoc } from "../src/shared/zoningread";
 
 export interface AppOptions {
   getApiKey: () => string | undefined;
@@ -47,6 +48,21 @@ export function createApp(opts: AppOptions) {
       const e = err instanceof GenerateError ? err : new GenerateError(500, "Sunucu hatası: " + (err as Error).message);
       if (e.status >= 500) console.error(err);
       res.status(e.status).json({ error: e.message, raw: e.raw });
+    }
+  });
+
+  app.post("/api/read-zoning", async (req, res) => {
+    const apiKey = opts.getApiKey();
+    if (!apiKey) { res.status(401).json({ error: opts.desktop ? "API anahtarı girilmemiş. Sağ üstteki Ayarlar'dan Claude API anahtarınızı girin." : "ANTHROPIC_API_KEY tanımlı değil (.env dosyasına bakın)." }); return; }
+    const ac = new AbortController();
+    res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+    try {
+      const out = await readZoningDoc(new Anthropic({ apiKey, maxRetries: 1 }), req.body ?? {}, { model: MODEL, signal: ac.signal });
+      res.json(out.result);
+    } catch (err) {
+      if (ac.signal.aborted) return;
+      const e = err instanceof GenerateError ? err : new GenerateError(500, "Sunucu hatası: " + (err as Error).message);
+      res.status(e.status).json({ error: e.message });
     }
   });
 

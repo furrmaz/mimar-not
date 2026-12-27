@@ -56,7 +56,7 @@ export class Space {
     }
   }
   private head(layer: string, paper: boolean, h: string, owner: string, type: string, extra: Tag[] = []): Tag[] {
-    return [[0, type], [5, h], [330, owner], [100, "AcDbEntity"], ...(paper ? [[67, 1] as Tag] : []), [8, layer], ...extra];
+    return [[0, type], [5, h], [330, owner], [100, "AcDbEntity"], ...(paper ? [[67, 1] as Tag] : []), [8, this.doc.layerName(layer)], ...extra];
   }
   private color(c?: number): Tag[] { return c == null ? [] : [[62, c]]; }
 
@@ -148,9 +148,9 @@ export class Space {
         ? (ih, ow, p, doc) => [
             ...attrs.map((a): Tag[] => {
               const ax = f(a.px * k), ay = f(a.py * k);
-              return [[0, "ATTRIB"], [5, doc.handle()], [330, ow], [100, "AcDbEntity"], ...(p ? [[67, 1] as Tag] : []), [8, layer], [100, "AcDbText"], [10, ax], [20, ay], [30, 0], [40, f(a.h * k)], [1, clean(a.value)], [50, f(rot)], [7, style], [72, a.align], [11, ax], [21, ay], [31, 0], [100, "AcDbAttribute"], [280, 0], [2, a.tag], [70, a.invisible ? 1 : 0], [74, 0]];
+              return [[0, "ATTRIB"], [5, doc.handle()], [330, ow], [100, "AcDbEntity"], ...(p ? [[67, 1] as Tag] : []), [8, doc.layerName(layer)], [100, "AcDbText"], [10, ax], [20, ay], [30, 0], [40, f(a.h * k)], [1, clean(a.value)], [50, f(rot)], [7, style], [72, a.align], [11, ax], [21, ay], [31, 0], [100, "AcDbAttribute"], [280, 0], [2, a.tag], [70, a.invisible ? 1 : 0], [74, 0]];
             }),
-            [[0, "SEQEND"], [5, doc.handle()], [330, ih], [100, "AcDbEntity"], ...(p ? [[67, 1] as Tag] : []), [8, layer]],
+            [[0, "SEQEND"], [5, doc.handle()], [330, ih], [100, "AcDbEntity"], ...(p ? [[67, 1] as Tag] : []), [8, doc.layerName(layer)]],
           ]
         : undefined,
     });
@@ -210,7 +210,7 @@ export class Space {
     const id = ++this.vpCount + 1;
     this.see(cx - w / 2, cy - h / 2); this.see(cx + w / 2, cy + h / 2);
     const k = this.doc.k;
-    this.ents.push({ tags: (hd, o, p) => vpTags(hd, o, p, layer, [cx, cy], w, h, [view[0] * k, view[1] * k], viewH * k, id, 16384) });
+    this.ents.push({ tags: (hd, o, p) => vpTags(hd, o, p, this.doc.layerName(layer), [cx, cy], w, h, [view[0] * k, view[1] * k], viewH * k, id, 16384) });
   }
   vpCount = 0;
 }
@@ -236,6 +236,9 @@ export class DxfDoc {
   ltypes: LtypeDef[] = [];
   textStyle = "PLANHANE";
   dimStyle?: DimStyleDef;
+  /** Katman adlarını çıktıda değiştirir (ör. Dijital Proje Yönetmeliği EK-4 adları) */
+  layerMap: Record<string, string> = {};
+  layerName(l: string) { return this.layerMap[l] ?? l; }
   private anonN = 0;
   private h = 0x30;
   constructor(public k: number, public insunits: number) {
@@ -316,7 +319,7 @@ export class DxfDoc {
 
     const lays: LayerDef[] = [{ name: "0", color: 7, lw: -3 }, { name: "Defpoints", color: 7, lw: -3, plot: false }, ...this.layers];
     table("LAYER", T.layer, lays.length);
-    for (const l of lays) rec("LAYER", H(), T.layer, "AcDbLayerTableRecord", [[2, l.name], [70, 0], [62, l.color], [6, l.ltype ?? "Continuous"], ...(l.plot === false ? [[290, 0] as Tag] : []), [370, l.lw], [390, D.placeholder]]);
+    for (const l of lays) rec("LAYER", H(), T.layer, "AcDbLayerTableRecord", [[2, this.layerName(l.name)], [70, 0], [62, l.color], [6, l.ltype ?? "Continuous"], ...(l.plot === false ? [[290, 0] as Tag] : []), [370, l.lw], [390, D.placeholder]]);
     put([[0, "ENDTAB"]]);
 
     table("STYLE", T.style, 2);
