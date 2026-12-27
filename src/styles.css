@@ -778,6 +778,69 @@ table.takeoff td.num { white-space: nowrap; }
 .home-wizard textarea { min-height: 0; }
 .wizard-open { width: 100%; margin: 6px 0; }
 
+/* ---------------- iki panel: profesyonel / bireysel */
+.panel-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; background: var(--field); }
+.panel-switch button { border: 0; background: transparent; padding: 5px 12px; font-size: 12.5px; cursor: pointer; color: var(--muted); }
+.panel-switch button.active { background: var(--ink); color: var(--on-ink); }
+.panel-badge { background: var(--accent-soft); color: var(--accent); }
+.panel-ev .tabs > button { font-size: 15px; }
+
+/* ---------------- CAD düzenleyici (profesyonel panel) */
+.cad { display: flex; flex-direction: column; gap: 8px; }
+.cad-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cad-top .spacer, .cad-opts .spacer, .cad-status .spacer { flex: 1; }
+.cad-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.cad-banner { font-size: 12.5px; padding: 6px 10px; border-radius: 8px; background: var(--info-bg); color: var(--info-ink); }
+.cad-banner.warn { background: var(--warn-bg); color: var(--warn-ink); }
+.cad-main { display: grid; grid-template-columns: 132px minmax(0, 1fr) 250px; gap: 0; border: 1px solid #2a2f36; border-radius: 10px; overflow: hidden; background: #14171b; color: #d7dbe0; height: max(620px, calc(100vh - 190px)); }
+.cad-tools { background: #171a1f; border-right: 1px solid #2a2f36; padding: 6px; overflow-y: auto; min-height: 0; }
+.cad-group { margin-bottom: 8px; }
+.cad-group-h { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: #7d8590; margin: 4px 4px; }
+.cad-tools button { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 4px; border: 1px solid transparent; background: transparent; color: #d7dbe0; padding: 5px 6px; border-radius: 6px; font-size: 12.5px; cursor: pointer; text-align: left; }
+.cad-tools button:hover { background: #222831; }
+.cad-tools button.active { background: #24364f; border-color: #3d8bff; color: #fff; }
+.cad-tools kbd { font-size: 9.5px; color: #8b949e; background: #0f1215; border: 1px solid #2a2f36; border-radius: 4px; padding: 0 4px; }
+.cad-canvas-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.cad-opts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid #2a2f36; background: #171a1f; height: 48px; overflow: hidden; flex-shrink: 0; }
+.cad-opts .muted { color: #8b949e; max-width: 46ch; }
+.cad-field { display: inline-flex; flex-direction: column; gap: 2px; font-size: 11px; color: #8b949e; }
+.cad-field input, .cad-field select, .cad-field textarea { background: #0f1215; color: #e6e9ed; border: 1px solid #2f3640; border-radius: 6px; padding: 3px 6px; font-size: 12.5px; min-width: 0; }
+.cad-field input[type="number"] { width: 86px; }
+.cad-canvas { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.cad-canvas svg { position: absolute; inset: 0; display: block; touch-action: none; user-select: none; }
+.cad-cmd { border-top: 1px solid #2a2f36; background: #101317; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+.cad-log { padding: 4px 10px 0; color: #8b949e; min-height: 46px; }
+.cad-log div:last-child { color: #c9d1d9; }
+.cad-input { display: flex; align-items: center; gap: 8px; padding: 4px 10px; }
+.cad-input span { color: #ffd166; white-space: nowrap; }
+.cad-input input { flex: 1; background: transparent; border: 0; outline: none; color: #fff; font: inherit; padding: 4px 0; }
+.cad-status { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-top: 1px solid #22272d; background: #171a1f; }
+.cad-status .mono { color: #c9d1d9; }
+.cad-status button, .cad-status select { background: #0f1215; color: #6e7681; border: 1px solid #2a2f36; border-radius: 4px; font: inherit; font-size: 11px; padding: 2px 7px; cursor: pointer; }
+.cad-status button.on { color: #7fb2ff; border-color: #3d8bff; }
+.cad-side { background: #171a1f; border-left: 1px solid #2a2f36; padding: 8px 10px; overflow-y: auto; min-height: 0; font-size: 13px; }
+.cad-side h4 { margin: 6px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #7d8590; }
+.cad-side section { margin-bottom: 14px; display: flex; flex-direction: column; gap: 6px; }
+.cad-side .muted { color: #8b949e; }
+.cad-side code { background: #0f1215; padding: 0 3px; border-radius: 3px; }
+.cad-side .btn { background: #222831; color: #d7dbe0; border-color: #2f3640; }
+.cad-side .link { color: #7fb2ff; }
+.cad-side .cad-field { width: 100%; }
+.cad-side .cad-field input, .cad-side .cad-field select, .cad-side .cad-field textarea { width: 100%; }
+.cad-layers { display: flex; flex-direction: column; gap: 1px; }
+.cad-layer { display: flex; align-items: center; gap: 4px; padding: 1px 2px; border-radius: 4px; }
+.cad-layer.cur { background: #24364f; }
+.cad-layer .eye { border: 0; background: transparent; color: #c9d1d9; cursor: pointer; font-size: 11px; width: 18px; padding: 0; }
+.cad-layer input[type="color"] { width: 16px; height: 16px; border: 0; padding: 0; background: none; cursor: pointer; }
+.cad-layer .name { flex: 1; text-align: left; border: 0; background: transparent; color: #d7dbe0; cursor: pointer; font: inherit; font-size: 12px; padding: 1px 2px; }
+@media (max-width: 1100px) {
+  .cad-main { grid-template-columns: 110px minmax(0, 1fr); grid-template-rows: max(560px, calc(100vh - 220px)) auto; height: auto; }
+  .cad-side { grid-column: 1 / -1; border-left: 0; border-top: 1px solid #2a2f36; }
+}
+.layout.wide { grid-template-columns: 1fr; }
+.layout.wide > .notes { display: none; }
+.cad-notes-toggle { margin-bottom: 6px; }
+.cad-log { height: 58px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
 /* Ana ekrana ekle bandı (web paneli, PWA) */
 .install-hint {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 15;
