@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
   cachedMe, cancelCardSubscription, changePassword, checkoutStatus, cloudBase, fmtDate, fmtTry, getBilling, getPublicConfig, login, logout, refreshMe, register, remaining, signedIn,
-  startCardCheckout, updateCard, type BillingInfo, type Me, type PublicConfig,
+  startCardCheckout, startPackagePurchase, updateCard, type BillingInfo, type Me, type Plan, type PublicConfig,
 } from "../cloud";
+
+/** Sitedeki "Ev sahipleri" bağlantısı (?hesap=ev) ile gelindi mi */
+export const ownerLink = () => { try { return new URLSearchParams(location.search).get("hesap") === "ev"; } catch { return false; } };
 
 const STATUS: Record<Me["status"], string> = { trial: "Deneme", active: "Abone", frozen: "Donduruldu", expired: "Süresi doldu", disabled: "Kapalı" };
 
@@ -13,9 +16,10 @@ export function AccountDialog({ onClose, reason }: { onClose: () => void; reason
   const [mode, setMode] = useState<"login" | "register">("register");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [f, setF] = useState({ email: "", password: "", name: "", office: "", phone: "", accept: false });
+  const [f, setF] = useState({ email: "", password: "", name: "", office: "", phone: "", accept: false, kind: (ownerLink() ? "bireysel" : "mimar") as "mimar" | "bireysel" });
   const [showPlans, setShowPlans] = useState(false);
   const set = (k: keyof typeof f, v: string | boolean) => setF({ ...f, [k]: v });
+  const hasPackages = Boolean(cfg?.packages?.length);
 
   useEffect(() => {
     getPublicConfig().then(setCfg).catch(() => {});
@@ -26,7 +30,7 @@ export function AccountDialog({ onClose, reason }: { onClose: () => void; reason
   const submit = async () => {
     setErr(null); setBusy(true);
     try {
-      const m = mode === "login" ? await login(f.email, f.password) : await register({ email: f.email, password: f.password, name: f.name, office: f.office, phone: f.phone, acceptTerms: f.accept });
+      const m = mode === "login" ? await login(f.email, f.password) : await register({ email: f.email, password: f.password, name: f.name, office: f.kind === "bireysel" ? "" : f.office, phone: f.phone, acceptTerms: f.accept, kind: f.kind });
       setMe(m);
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
@@ -44,6 +48,15 @@ export function AccountDialog({ onClose, reason }: { onClose: () => void; reason
               <button className={mode === "register" ? "active" : ""} onClick={() => setMode("register")}>Hesap aç{trial ? ` · ${trial.days} gün ücretsiz` : ""}</button>
               <button className={mode === "login" ? "active" : ""} onClick={() => setMode("login")}>Giriş yap</button>
             </div>
+            {mode === "register" && hasPackages && (
+              <div className="seg" style={{ marginTop: 8 }}>
+                <button type="button" className={f.kind === "mimar" ? "active" : ""} onClick={() => set("kind", "mimar")}>Mimarım / ofisim var</button>
+                <button type="button" className={f.kind === "bireysel" ? "active" : ""} onClick={() => set("kind", "bireysel")}>Evimi tasarlatmak istiyorum</button>
+              </div>
+            )}
+            {mode === "register" && f.kind === "bireysel" && (
+              <p className="muted small">Hayalinizdeki evi anlatın; Planhane planını, 3D modelini ve fotogerçekçi görsellerini hazırlasın. Önce ücretsiz deneyin, beğenirseniz tek seferlik paketle devam edin (abonelik yok).</p>
+            )}
             {mode === "register" && trial && (
               <p className="muted small">Deneme: {trial.days} gün içinde {trial.generate} proje üretimi ve {trial.render} gerçekçi render. Kart bilgisi istemiyoruz; API anahtarı gerekmez.</p>
             )}
@@ -51,7 +64,7 @@ export function AccountDialog({ onClose, reason }: { onClose: () => void; reason
               {mode === "register" && (
                 <>
                   <label className="field"><span>Ad Soyad</span><input value={f.name} onChange={(e) => set("name", e.target.value)} autoComplete="name" /></label>
-                  <label className="field"><span>Ofis / firma</span><input value={f.office} onChange={(e) => set("office", e.target.value)} autoComplete="organization" /></label>
+                  {f.kind === "mimar" && <label className="field"><span>Ofis / firma</span><input value={f.office} onChange={(e) => set("office", e.target.value)} autoComplete="organization" /></label>}
                   <label className="field"><span>Telefon</span><input value={f.phone} onChange={(e) => set("phone", e.target.value)} autoComplete="tel" inputMode="tel" /></label>
                 </>
               )}
@@ -82,10 +95,10 @@ export function AccountDialog({ onClose, reason }: { onClose: () => void; reason
             </div>
             {me.status === "active" || me.status === "trial" ? (
               <>
-                <Usage label="Proje üretimi / düzeltme" used={me.used.generate} limit={me.limits.generate} />
+                <Usage label={me.plan?.oneTime ? "Tasarım + revize hakkı" : "Proje üretimi / düzeltme"} used={me.used.generate} limit={me.limits.generate} />
                 <Usage label="Gerçekçi render" used={me.used.render} limit={me.limits.render} />
                 <p className="muted small">
-                  {me.status === "trial" ? `Deneme ${fmtDate(me.until)} tarihinde bitiyor.` : liveCard(me) ? `Haklar ${fmtDate(me.periodEnd)} tarihinde yenilenir.` : `Abonelik ${fmtDate(me.until)} tarihine kadar geçerli. Haklar ${fmtDate(me.periodEnd)} tarihinde yenilenir.`}
+                  {me.plan?.oneTime ? `${me.plan.label} ${fmtDate(me.until)} tarihine kadar geçerli. Haklar tek seferliktir, aylık yenilenmez.` : me.status === "trial" ? `Deneme ${fmtDate(me.until)} tarihinde bitiyor.` : liveCard(me) ? `Haklar ${fmtDate(me.periodEnd)} tarihinde yenilenir.` : `Abonelik ${fmtDate(me.until)} tarihine kadar geçerli. Haklar ${fmtDate(me.periodEnd)} tarihinde yenilenir.`}
                   {" "}Hata veren ya da durdurulan üretimler haktan düşmez.
                 </p>
               </>
@@ -94,7 +107,7 @@ export function AccountDialog({ onClose, reason }: { onClose: () => void; reason
                 ? `Üyeliğiniz ${me.frozenAt ? fmtDate(me.frozenAt) + " tarihinde " : ""}donduruldu. Kalan ${Math.ceil((me.frozenLeft ?? 0) / 86_400_000)} gününüz korunuyor; üyelik yeniden açıldığında kaldığı yerden devam eder. Bu sürede projelerinizi açıp dışa aktarabilirsiniz, yeni üretim ve render yapılamaz. Açtırmak için bizimle iletişime geçin.`
                 : me.status === "expired" ? "Aboneliğiniz ya da deneme süreniz bitti. Projeleriniz bu cihazda duruyor; çizimleri açıp dışa aktarabilirsiniz. Yeni üretim için abone olun." : "Hesabınız kapalı. Bizimle iletişime geçin."}</p>
             )}
-            {!showPlans && <button className="link" onClick={() => setShowPlans(true)}>{liveCard(me) ? "Kartlı abonelik ve ödeme →" : "Planlar ve aboneliği uzatma →"}</button>}
+            {!showPlans && <button className="link" onClick={() => setShowPlans(true)}>{liveCard(me) ? "Kartlı abonelik ve ödeme →" : me.kind === "bireysel" || me.plan?.oneTime ? "Paketler ve ödeme →" : "Planlar ve aboneliği uzatma →"}</button>}
             {showPlans && cfg && <Subscribe cfg={cfg} me={me} onMe={setMe} />}
             <details className="small" style={{ marginTop: 10 }}>
               <summary>Parola değiştir</summary>
@@ -131,35 +144,49 @@ const DAY = 86_400_000;
 function Subscribe({ cfg, me, onMe }: { cfg: PublicConfig; me: Me; onMe: (m: Me) => void }) {
   const card = Boolean(me.billing?.card);
   const live = liveCard(me);
-  const [pick, setPick] = useState(cfg.plans.find((p) => p.highlight)?.id ?? cfg.plans[0]?.id);
+  const packages = cfg.packages ?? [];
+  // Bireysel hesap önce tek seferlik paketleri, mimar önce aylık planları görür
+  const [tab, setTab] = useState<"plans" | "packages">(packages.length && (me.kind === "bireysel" || me.plan?.oneTime) ? "packages" : "plans");
+  const list: Plan[] = tab === "packages" ? packages : cfg.plans;
+  const [pick, setPick] = useState<string | undefined>(undefined);
+  const plan = list.find((p) => p.id === pick) ?? list.find((p) => p.highlight) ?? list[0];
   const [method, setMethod] = useState<"card" | "havale">(card ? "card" : "havale");
-  const plan = cfg.plans.find((p) => p.id === pick);
   if (live) return <CardSubscription cfg={cfg} me={me} onMe={onMe} />;
   const canceled = me.billing?.sub?.status === "canceled" && me.status === "active";
+  const oneTime = tab === "packages";
   return (
     <div className="subscribe">
-      <h3 className="settings-sub">{me.status === "active" ? "Aboneliği uzat / plan değiştir" : "Abone ol"}</h3>
-      {canceled && <p className="muted small">Kartla otomatik yenileme kapalı. Aboneliğiniz {fmtDate(me.until)} tarihine kadar geçerli.</p>}
+      <h3 className="settings-sub">{oneTime ? "Tek seferlik paket" : me.status === "active" && !me.plan?.oneTime ? "Aboneliği uzat / plan değiştir" : "Abone ol"}</h3>
+      {packages.length > 0 && (
+        <div className="seg" style={{ marginBottom: 10 }}>
+          <button className={tab === "packages" ? "active" : ""} onClick={() => { setTab("packages"); setPick(undefined); }}>Ev sahipleri · tek ödeme</button>
+          <button className={tab === "plans" ? "active" : ""} onClick={() => { setTab("plans"); setPick(undefined); }}>Mimarlar · aylık abonelik</button>
+        </div>
+      )}
+      {oneTime && <p className="muted small">Tek bir ev için: ilk tasarım, revizeler, render ve tanıtım videosu dahil. Abonelik değildir, kartınızdan bir kez çekilir. Planhane bir ön tasarım (konsept) hazırlar; ruhsat projesi için yetkili bir mimar gerekir, çizimleri ona PDF ve DXF olarak verebilirsiniz.</p>}
+      {canceled && !oneTime && <p className="muted small">Kartla otomatik yenileme kapalı. Aboneliğiniz {fmtDate(me.until)} tarihine kadar geçerli.</p>}
+      {oneTime && me.status === "active" && !me.plan?.oneTime && <div className="warn-box">Aylık aboneliğiniz açık. Paket alırsanız aboneliğinizin yerine geçer.</div>}
       <div className="plans">
-        {cfg.plans.map((p) => (
-          <label key={p.id} className={`plan ${pick === p.id ? "on" : ""} ${p.highlight ? "hl" : ""}`}>
-            <input type="radio" name="plan" checked={pick === p.id} onChange={() => setPick(p.id)} />
+        {list.map((p) => (
+          <label key={p.id} className={`plan ${plan?.id === p.id ? "on" : ""} ${p.highlight ? "hl" : ""}`}>
+            <input type="radio" name="plan" checked={plan?.id === p.id} onChange={() => setPick(p.id)} />
             <b>{p.label}</b>
-            <span className="price">{fmtTry(p.priceTry)}<span className="muted small"> / ay</span></span>
+            <span className="price">{fmtTry(p.priceTry)}<span className="muted small">{oneTime ? " · tek ödeme" : " / ay"}</span></span>
             <ul className="small">{p.features.map((x) => <li key={x}>{x}</li>)}</ul>
           </label>
         ))}
       </div>
       {card && (
         <div className="seg" style={{ margin: "10px 0" }}>
-          <button className={method === "card" ? "active" : ""} onClick={() => setMethod("card")}>Kartla · her ay otomatik</button>
+          <button className={method === "card" ? "active" : ""} onClick={() => setMethod("card")}>{oneTime ? "Kartla öde" : "Kartla · her ay otomatik"}</button>
           <button className={method === "havale" ? "active" : ""} onClick={() => setMethod("havale")}>Havale / EFT</button>
         </div>
       )}
-      {plan && (method === "card" && card ? <CardCheckout plan={plan} onMe={onMe} /> : <Havale cfg={cfg} me={me} planLabel={plan.label} price={plan.priceTry} />)}
+      {plan && (method === "card" && card ? <CardCheckout key={plan.id} plan={plan} onMe={onMe} /> : <Havale cfg={cfg} me={me} planLabel={plan.label} price={plan.priceTry} oneTime={oneTime} />)}
     </div>
   );
 }
+
 
 /** Ödeme sayfasını açtıktan sonra sonucu bekler */
 function useCheckoutWatch(onDone: (ok: boolean, message: string) => void) {
@@ -182,7 +209,8 @@ function useCheckoutWatch(onDone: (ok: boolean, message: string) => void) {
 
 const EMPTY: BillingInfo = { type: "bireysel", name: "", tckn: "", company: "", vkn: "", taxOffice: "", address: "", city: "", phone: "" };
 
-function CardCheckout({ plan, onMe }: { plan: { id: string; label: string; priceTry: number }; onMe: (m: Me) => void }) {
+function CardCheckout({ plan, onMe }: { plan: Plan; onMe: (m: Me) => void }) {
+  const oneTime = Boolean(plan.oneTime);
   const [b, setB] = useState<BillingInfo>(EMPTY);
   const [accept, setAccept] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -198,14 +226,16 @@ function CardCheckout({ plan, onMe }: { plan: { id: string; label: string; price
   const set = (k: keyof BillingInfo, v: string) => setB({ ...b, [k]: v });
   const go = async () => {
     setErr(null); setResult(null); setBusy(true);
-    try { const r = await startCardCheckout(plan.id, b, accept); setUrl(r.url); watch(r.id); window.open(r.url, "_blank", "noopener"); }
+    try { const r = await (oneTime ? startPackagePurchase : startCardCheckout)(plan.id, b, accept); setUrl(r.url); watch(r.id); window.open(r.url, "_blank", "noopener"); }
     catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   if (result?.ok) return <div className="pay-box"><b>✓ {result.message}</b></div>;
   return (
     <div className="pay-box">
-      <b>Kartla abonelik · {plan.label} · {fmtTry(plan.priceTry)} / ay</b>
-      <p className="muted small">İlk ödeme bugün alınır, sonra her ay aynı gün kartınızdan otomatik çekilir. Dilediğiniz zaman bu ekrandan iptal edebilirsiniz; ödediğiniz dönem sonuna kadar kullanmaya devam edersiniz. Kart bilgileriniz Planhane'ye gelmez, iyzico güvenli ödeme sayfasında 3D Secure ile girilir.</p>
+      <b>{oneTime ? `Kartla tek ödeme · ${plan.label} · ${fmtTry(plan.priceTry)}` : `Kartla abonelik · ${plan.label} · ${fmtTry(plan.priceTry)} / ay`}</b>
+      {oneTime ? (
+        <p className="muted small">Kartınızdan bir kez {fmtTry(plan.priceTry)} çekilir, otomatik yenileme yoktur. Paketiniz ödeme anından itibaren {plan.days ?? 90} gün geçerlidir. Kart bilgileriniz Planhane'ye gelmez, iyzico güvenli ödeme sayfasında 3D Secure ile girilir.</p>
+      ) : <p className="muted small">İlk ödeme bugün alınır, sonra her ay aynı gün kartınızdan otomatik çekilir. Dilediğiniz zaman bu ekrandan iptal edebilirsiniz; ödediğiniz dönem sonuna kadar kullanmaya devam edersiniz. Kart bilgileriniz Planhane'ye gelmez, iyzico güvenli ödeme sayfasında 3D Secure ile girilir.</p>}
       {result && !result.ok && <div className="error">{result.message || "Ödeme tamamlanmadı."} Yeniden deneyebilirsiniz.</div>}
       {url ? (
         <div>
@@ -234,7 +264,7 @@ function CardCheckout({ plan, onMe }: { plan: { id: string; label: string; price
           <label className="field full"><span>Fatura adresi</span><input required value={b.address} onChange={(e) => set("address", e.target.value)} autoComplete="street-address" /></label>
           <label className="check full">
             <input type="checkbox" checked={accept} onChange={(e) => setAccept(e.target.checked)} />
-            <span><a href={`${base}/on-bilgilendirme`} target="_blank" rel="noreferrer">Ön bilgilendirme formunu</a> ve <a href={`${base}/mesafeli-satis`} target="_blank" rel="noreferrer">mesafeli satış sözleşmesini</a> okudum, aylık otomatik ödemeyi onaylıyorum.</span>
+            <span><a href={`${base}/on-bilgilendirme`} target="_blank" rel="noreferrer">Ön bilgilendirme formunu</a> ve <a href={`${base}/mesafeli-satis`} target="_blank" rel="noreferrer">mesafeli satış sözleşmesini</a> okudum, {oneTime ? "tek seferlik ödemeyi" : "aylık otomatik ödemeyi"} onaylıyorum.</span>
           </label>
           {err && <div className="error full">{err}</div>}
           <div className="row end full">
@@ -291,21 +321,26 @@ function CardSubscription({ cfg, me, onMe }: { cfg: PublicConfig; me: Me; onMe: 
   );
 }
 
-function Havale({ cfg, me, planLabel, price }: { cfg: PublicConfig; me: Me; planLabel: string; price: number }) {
-  const [months, setMonths] = useState(1);
+function Havale({ cfg, me, planLabel, price, oneTime }: { cfg: PublicConfig; me: Me; planLabel: string; price: number; oneTime?: boolean }) {
+  const [m, setMonths] = useState(1);
+  const months = oneTime ? 1 : m;
   const [copied, setCopied] = useState(false);
   const pay = cfg.payment;
   const total = price * months;
-  const msg = `Merhaba, Planhane ${planLabel} planı için ${months} aylık ${fmtTry(total)} ödeme yaptım. Müşteri no: ${me.ref}, e-posta: ${me.email}`;
+  const msg = oneTime
+    ? `Merhaba, Planhane ${planLabel} için ${fmtTry(total)} ödeme yaptım. Müşteri no: ${me.ref}, e-posta: ${me.email}`
+    : `Merhaba, Planhane ${planLabel} planı için ${months} aylık ${fmtTry(total)} ödeme yaptım. Müşteri no: ${me.ref}, e-posta: ${me.email}`;
   const copy = async (t: string) => { try { await navigator.clipboard.writeText(t); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* yoksay */ } };
   return (
     <>
       <div className="row" style={{ gap: 10, flexWrap: "wrap", margin: "8px 0" }}>
-        <label className="small">Süre{" "}
-          <select value={months} onChange={(e) => setMonths(Number(e.target.value))}>
-            {[1, 3, 6, 12].map((m) => <option key={m} value={m}>{m} ay</option>)}
-          </select>
-        </label>
+        {!oneTime && (
+          <label className="small">Süre{" "}
+            <select value={months} onChange={(e) => setMonths(Number(e.target.value))}>
+              {[1, 3, 6, 12].map((x) => <option key={x} value={x}>{x} ay</option>)}
+            </select>
+          </label>
+        )}
         <span>Toplam: <b>{fmtTry(total)}</b> <span className="muted small">(KDV dahil)</span></span>
       </div>
       <div className="pay-box">
@@ -320,7 +355,7 @@ function Havale({ cfg, me, planLabel, price }: { cfg: PublicConfig; me: Me; plan
                 <button className="btn small" onClick={() => copy(pay.iban.replace(/\s/g, ""))}>{copied ? "Kopyalandı" : "IBAN'ı kopyala"}</button>
               </div>
             </li>
-            <li>Dekontu gönderin; aboneliğiniz aynı gün (genelde 1 saat içinde) açılır ve bu ekranda görünür.
+            <li>Dekontu gönderin; {oneTime ? "paketiniz" : "aboneliğiniz"} aynı gün (genelde 1 saat içinde) açılır ve bu ekranda görünür.
               <div className="row" style={{ gap: 8, marginTop: 6, flexWrap: "wrap" }}>
                 {pay.whatsapp && <a className="btn small primary" href={`https://wa.me/${pay.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(msg)}`} target="_blank" rel="noreferrer">WhatsApp'tan dekont gönder</a>}
                 {pay.email && <a className="btn small" href={`mailto:${pay.email}?subject=${encodeURIComponent(`Planhane ödeme ${me.ref}`)}&body=${encodeURIComponent(msg)}`}>E-postayla gönder</a>}
@@ -330,7 +365,7 @@ function Havale({ cfg, me, planLabel, price }: { cfg: PublicConfig; me: Me; plan
         ) : (
           <p className="small">Ödeme bilgileri için {pay.email ? <a href={`mailto:${pay.email}`}>{pay.email}</a> : "bizimle"} iletişime geçin. Müşteri numaranız: <b>{me.ref}</b></p>
         )}
-        <p className="muted small">Fatura bilgileriniz için dekontla birlikte firma unvanı ve vergi numaranızı iletin.</p>
+        <p className="muted small">{me.kind === "bireysel" ? "Fatura için dekontla birlikte adınızı soyadınızı ve adresinizi iletin." : "Fatura bilgileriniz için dekontla birlikte firma unvanı ve vergi numaranızı iletin."}</p>
       </div>
     </>
   );
@@ -359,7 +394,7 @@ export function AccountChip({ me, onClick }: { me: Me | null; onClick: () => voi
   const warn = me.status === "expired" || me.status === "disabled" || me.status === "frozen" || left === 0;
   return (
     <button className={`badge as-button ${warn ? "warn" : "ok"}`} onClick={onClick} title="Hesap ve abonelik">
-      {me.status === "expired" ? "Abonelik bitti · Yenile" : me.status === "disabled" ? "Hesap kapalı" : me.status === "frozen" ? "Üyelik donduruldu" : `${me.status === "trial" ? "Deneme" : me.plan?.label ?? "Abone"} · ${left} üretim kaldı`}
+      {me.status === "expired" ? "Abonelik bitti · Yenile" : me.status === "disabled" ? "Hesap kapalı" : me.status === "frozen" ? "Üyelik donduruldu" : me.plan?.oneTime ? `${me.plan.label} · ${left} tasarım/revize kaldı` : `${me.status === "trial" ? "Deneme" : me.plan?.label ?? "Abone"} · ${left} üretim kaldı`}
     </button>
   );
 }

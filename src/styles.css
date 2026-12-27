@@ -753,3 +753,11 @@ table.takeoff td.num { white-space: nowrap; }
 .cmp-empty { padding: 30px 8px; text-align: center; }
 .cmp-share { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; padding: 8px 0; }
 @media (max-width: 700px) { .cmp-plans { grid-template-columns: 1fr; } }
+
+/* Ev sahibi (bireysel) adım adım istek formu */
+.home-wizard { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 10px; padding: 12px; margin: 8px 0; display: flex; flex-direction: column; gap: 10px; }
+.home-wizard .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.home-wizard .chip { border: 1px solid var(--line); background: var(--field); border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 13px; cursor: pointer; color: inherit; }
+.home-wizard .chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.home-wizard textarea { min-height: 0; }
+.wizard-open { width: 100%; margin: 6px 0; }

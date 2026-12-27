@@ -14,12 +14,32 @@ export interface Plan {
   highlight?: boolean;
   /** Ekipteki en çok kişi (sahip dahil); yoksa planSeats varsayılanı */
   seats?: number;
+  /** Tek seferlik paket (bireysel müşteri): aylık yenilenmez, haklar paket süresince bir kez verilir */
+  oneTime?: boolean;
+  /** Tek seferlik pakette geçerlilik (gün, varsayılan 90) */
+  days?: number;
+  /** Tek seferlik pakette en çok kaç yeni proje başlatılabilir (gerisi revize; varsayılan 2: bir kez baştan başlama) */
+  newProjects?: number;
+  /** Render'lı tanıtım videosu bu planda açık (VIDEO_PLANS'a ek) */
+  video?: boolean;
 }
 
 export const DEFAULT_PLANS: Plan[] = [
   { id: "baslangic", label: "Başlangıç", priceTry: 3500, generate: 25, render: 10, features: ["Ayda 25 proje üretimi / düzeltme", "Ayda 10 gerçekçi render", "Tüm çizimler, DXF, IFC, PDF", "Windows, Android ve web"] },
   { id: "profesyonel", label: "Profesyonel", priceTry: 7500, generate: 80, render: 40, highlight: true, features: ["Ayda 80 proje üretimi / düzeltme", "Ayda 40 gerçekçi render", "Fotogerçekçi (render'lı) tanıtım videosu", "Çok bloklu site projeleri", "3 kişilik ekip, ortak projeler", "Öncelikli destek"], seats: 3 },
   { id: "ofis", label: "Ofis", priceTry: 12000, generate: 250, render: 120, features: ["Ayda 250 proje üretimi / düzeltme", "Ayda 120 gerçekçi render", "Fotogerçekçi (render'lı) tanıtım videosu", "10 kişilik ofis ekibi, sürüm karşılaştırma", "Aynı hesapla birden çok cihaz", "Telefonla destek"], seats: 10 },
+];
+
+/**
+ * Bireysel (ev sahibi) müşteriye tek seferlik paketler. Maliyet çalışması (Aralık 2026):
+ * en kötü durumda ≈8,4 $ (11 üretim × 0,28 $ + 20 render × 0,06 $ + 1 video × 2,7 $, +%20 hatalı deneme payı).
+ * Fiyat ve haklar yönetim panelinden (PACKAGES_JSON) değişir.
+ */
+export const DEFAULT_PACKAGES: Plan[] = [
+  {
+    id: "bireysel", label: "Ev Tasarım Paketi", priceTry: 4990, generate: 11, render: 20, oneTime: true, days: 90, newProjects: 2, video: true, seats: 1, highlight: true,
+    features: ["Evinizin ilk tasarımı + 10 revize hakkı", "Plan, kesit, cephe ve 3D model", "20 fotogerçekçi render (dış ve iç mekân)", "Render'lı tanıtım videosu", "İç mekân ve mobilya yerleşimi, VR gezinti", "Yaklaşık maliyet raporu (2026 fiyatları)", "Mimarınıza vermek için PDF ve DXF (AutoCAD)", "90 gün geçerli, tek ödeme, abonelik yok"],
+  },
 ];
 
 export const TRIAL = { days: 7, generate: 3, render: 2 };
@@ -53,6 +73,21 @@ export function loadPlans(): Plan[] {
   console.warn("PLANS_JSON okunamadı, varsayılan planlar kullanılıyor");
   return DEFAULT_PLANS;
 }
+
+export function loadPackages(): Plan[] {
+  const raw = read("PACKAGES_JSON");
+  // Panelden boş liste ("[]") kaydedilirse paket satışı kapanır
+  if (raw?.trim() === "[]") return [];
+  const list = raw ? parsePlans(raw) : null;
+  if (raw && !list) console.warn("PACKAGES_JSON okunamadı, varsayılan paketler kullanılıyor");
+  return (list ?? DEFAULT_PACKAGES).map((p) => ({ ...p, oneTime: true }));
+}
+
+/** Abonelik planları ve tek seferlik paketler birlikte (kullanıcının planını bulmak için) */
+export const loadAllPlans = (): Plan[] => [...loadPlans(), ...loadPackages()];
+
+/** Tek seferlik paketin süresi (ms) */
+export const packageMs = (p: Plan) => (Number.isFinite(Number(p.days)) && Number(p.days) >= 1 ? Number(p.days) : 90) * 86_400_000;
 
 export function loadTrial() {
   const n = (k: string, d: number) => { const v = (read(k) ?? "").trim(); const x = Number(v); return v && Number.isFinite(x) && x >= 0 ? x : d; };
@@ -102,15 +137,21 @@ export function entitlement(db: DB, u: UserRow, plans: Plan[], now = Date.now())
   } else if (plan && u.plan_until && u.plan_until > now) {
     status = "active";
     const start = u.plan_start ?? now;
-    let n = Math.max(0, Math.floor((now - start) / PERIOD));
-    // Son dönemden artan kısa parça (31 günlük ay, kartla ödemedeki ek süre) ayrı dönem sayılmaz, son döneme katılır
-    const full = Math.floor((u.plan_until - start) / PERIOD);
-    const tail = u.plan_until - start - full * PERIOD;
-    if (full >= 1 && tail > 0 && tail < 7 * DAY && n >= full) n = full - 1;
-    periodStart = start + n * PERIOD;
-    periodEnd = n === full - 1 && tail < 7 * DAY ? u.plan_until : Math.min(periodStart + PERIOD, u.plan_until);
-    until = u.plan_until;
-    limits = { generate: plan.generate, render: plan.render };
+    if (plan.oneTime) {
+      // Tek seferlik paket: tek dönem, haklar yenilenmez
+      periodStart = start; periodEnd = u.plan_until; until = u.plan_until;
+      limits = { generate: plan.generate, render: plan.render };
+    } else {
+      let n = Math.max(0, Math.floor((now - start) / PERIOD));
+      // Son dönemden artan kısa parça (31 günlük ay, kartla ödemedeki ek süre) ayrı dönem sayılmaz, son döneme katılır
+      const full = Math.floor((u.plan_until - start) / PERIOD);
+      const tail = u.plan_until - start - full * PERIOD;
+      if (full >= 1 && tail > 0 && tail < 7 * DAY && n >= full) n = full - 1;
+      periodStart = start + n * PERIOD;
+      periodEnd = n === full - 1 && tail < 7 * DAY ? u.plan_until : Math.min(periodStart + PERIOD, u.plan_until);
+      until = u.plan_until;
+      limits = { generate: plan.generate, render: plan.render };
+    }
   } else if (u.trial_until > now && !u.plan_until) {
     status = "trial";
     periodStart = u.created_at; periodEnd = u.trial_until; until = u.trial_until;

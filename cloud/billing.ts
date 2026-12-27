@@ -10,7 +10,7 @@
 import express, { type Express, type Request, type Response, type NextFunction, type RequestHandler } from "express";
 import crypto from "node:crypto";
 import type { DB, UserRow } from "./db";
-import type { Plan } from "./plans";
+import { packageMs, type Plan } from "./plans";
 import type { Settings } from "./settings";
 import { iyzicoClient, iyzicoWebhookSignature, iyziTime, IyzicoError, type IyzicoKeys, type IyzicoSubscription } from "./iyzico";
 
@@ -65,7 +65,7 @@ export function openBillingTables(db: DB) {
     CREATE TABLE IF NOT EXISTS checkouts (
       id TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      kind TEXT NOT NULL,              -- 'subscribe' | 'card'
+      kind TEXT NOT NULL,              -- 'subscribe' | 'card' | 'purchase' (tek seferlik paket)
       plan TEXT NOT NULL DEFAULT '',
       provider_token TEXT NOT NULL DEFAULT '',
       content TEXT NOT NULL DEFAULT '',
@@ -84,6 +84,8 @@ export function openBillingTables(db: DB) {
       body TEXT NOT NULL DEFAULT ''
     );
   `);
+  const ccols = new Set((db.prepare("PRAGMA table_info(checkouts)").all() as { name: string }[]).map((c) => c.name));
+  if (!ccols.has("amount_try")) db.exec("ALTER TABLE checkouts ADD COLUMN amount_try REAL NOT NULL DEFAULT 0");
   const pcols = new Set((db.prepare("PRAGMA table_info(payments)").all() as { name: string }[]).map((c) => c.name));
   if (!pcols.has("provider")) db.exec("ALTER TABLE payments ADD COLUMN provider TEXT NOT NULL DEFAULT 'havale'");
   if (!pcols.has("provider_ref")) db.exec("ALTER TABLE payments ADD COLUMN provider_ref TEXT NOT NULL DEFAULT ''");
@@ -277,9 +279,11 @@ export function mountBilling(app: Express, d: Deps) {
     if (co.status !== "open") { res.redirect(`/odeme/${encodeURIComponent(String(req.params.id))}/sonuc`); return; }
     if (Date.now() - co.created_at > CHECKOUT_TTL) { res.status(410).send(page("Ödeme", `<h1>Ödeme sayfasının süresi doldu</h1><p>Güvenlik için ödeme sayfası 30 dakika açık kalır. Uygulamaya dönüp yeniden deneyin.</p>`)); return; }
     const plan = d.plans().find((p) => p.id === co.plan);
-    const title = co.kind === "card" ? "Kartınızı güncelleyin" : `${plan?.label ?? ""} aboneliği`;
+    const title = co.kind === "card" ? "Kartınızı güncelleyin" : co.kind === "purchase" ? plan?.label ?? "Planhane paketi" : `${plan?.label ?? ""} aboneliği`;
     const intro = co.kind === "card"
       ? `<p class="muted">Yeni kartınız sonraki aylık ödemelerde kullanılır.</p>`
+      : co.kind === "purchase"
+      ? `<p class="muted">Tek seferlik ödeme: <b>${plan ? plan.priceTry.toLocaleString("tr-TR") : ""} TL</b> (KDV dahil). Abonelik değildir; kartınızdan bir kez çekilir. Paketiniz ödeme anından itibaren ${plan ? Math.round(packageMs(plan) / DAY) : 90} gün geçerlidir.</p>`
       : `<p class="muted">Aylık <b>${plan ? plan.priceTry.toLocaleString("tr-TR") : ""} TL</b> (KDV dahil). Kartınızdan her ay aynı gün otomatik çekilir; dilediğiniz zaman uygulamadaki hesap ekranından iptal edebilirsiniz, dönem sonuna kadar kullanmaya devam edersiniz.</p>`;
     res.send(page(title, `<h1>${esc(title)}</h1>${intro}<div class="box"><div id="iyzipay-checkout-form" class="responsive"></div></div><p class="muted">Kart bilgileriniz Planhane'ye gelmez; ödeme iyzico güvenli ödeme sayfasında, 3D Secure ile alınır.</p>`, co.content));
   });
@@ -290,13 +294,13 @@ export function mountBilling(app: Express, d: Deps) {
     if (!co || co.status === "open") { res.send(page("Ödeme", `<h1>Ödeme sonucu bekleniyor</h1><p>Ödemeyi tamamladıysanız birkaç saniye sonra bu sayfayı yenileyin.</p>`)); return; }
     const ok = co.status === "done";
     res.send(page("Ödeme", ok
-      ? `<h1 class="ok">${co.kind === "card" ? "Kartınız güncellendi" : "Aboneliğiniz başladı"}</h1><p>${esc(co.message)}</p><p>Uygulamaya dönebilirsiniz; hesap ekranı birkaç saniye içinde güncellenir.</p>`
+      ? `<h1 class="ok">${co.kind === "card" ? "Kartınız güncellendi" : co.kind === "purchase" ? "Paketiniz açıldı" : "Aboneliğiniz başladı"}</h1><p>${esc(co.message)}</p><p>Uygulamaya dönebilirsiniz; hesap ekranı birkaç saniye içinde güncellenir.</p>`
       : `<h1 class="bad">Ödeme tamamlanmadı</h1><p>${esc(co.message || "Kartınızdan çekim yapılamadı.")}</p><p>Uygulamaya dönüp yeniden deneyebilir ya da havale/EFT ile ödeyebilirsiniz.</p>`));
   });
 
-  const newCheckout = (userId: number, kind: "subscribe" | "card", plan = "") => {
+  const newCheckout = (userId: number, kind: "subscribe" | "card" | "purchase", plan = "", amount = 0) => {
     const id = crypto.randomBytes(18).toString("base64url");
-    db.prepare("INSERT INTO checkouts (id,user_id,kind,plan,status,created_at) VALUES (?,?,?,?,?,?)").run(id, userId, kind, plan, "open", Date.now());
+    db.prepare("INSERT INTO checkouts (id,user_id,kind,plan,status,created_at,amount_try) VALUES (?,?,?,?,?,?,?)").run(id, userId, kind, plan, "open", Date.now(), amount);
     return id;
   };
 
@@ -315,7 +319,7 @@ export function mountBilling(app: Express, d: Deps) {
     if (u.frozen_at) { res.status(409).json({ error: "Üyeliğiniz dondurulmuş. Açtırmak için bizimle iletişime geçin." }); return; }
     const live = liveSub(u.id);
     if (live) { res.status(409).json({ error: live.status === "unpaid" ? "Aboneliğinizin son ödemesi alınamadı. Yeni abonelik yerine kartınızı güncelleyin." : "Kartla aboneliğiniz zaten açık. Plan değiştirmek için önce mevcut aboneliği iptal edin ya da bizimle iletişime geçin." }); return; }
-    const plan = d.plans().find((p) => p.id === req.body?.plan);
+    const plan = d.plans().find((p) => p.id === req.body?.plan && !p.oneTime);
     if (!plan) { res.status(400).json({ error: "Plan seçin." }); return; }
     if (!req.body?.accept) { res.status(400).json({ error: "Ön bilgilendirme formunu ve mesafeli satış sözleşmesini onaylayın." }); return; }
     const chk = checkBillingInfo(req.body?.billing);
@@ -341,6 +345,44 @@ export function mountBilling(app: Express, d: Deps) {
     } catch (e) {
       db.prepare("UPDATE checkouts SET status='failed', message=? WHERE id=?").run((e as Error).message.slice(0, 300), id);
       fail(`Ödeme formu açılamadı: ${(e as Error).message}`);
+      res.status(502).json({ error: "Ödeme sayfası şu an açılamadı. Biraz sonra yeniden deneyin ya da havale/EFT ile ödeyin." });
+    }
+  });
+
+  /** Tek seferlik paket (bireysel müşteri): kart bir kez çekilir, abonelik açılmaz */
+  app.post("/api/billing/purchase", d.auth, async (req, res) => {
+    const u = (req as Authed).user;
+    if (!enabled()) { res.status(503).json({ error: "Kartla ödeme şu an kullanılamıyor. Havale/EFT ile ödeyebilirsiniz." }); return; }
+    if (u.disabled) { res.status(403).json({ error: "Hesabınız kapatılmış. Bizimle iletişime geçin." }); return; }
+    if (u.frozen_at) { res.status(409).json({ error: "Üyeliğiniz dondurulmuş. Açtırmak için bizimle iletişime geçin." }); return; }
+    if (liveSub(u.id)) { res.status(409).json({ error: "Kartla aylık aboneliğiniz açık. Paket almak için önce otomatik yenilemeyi iptal edin ya da bizimle iletişime geçin." }); return; }
+    const plan = d.plans().find((p) => p.id === req.body?.plan && p.oneTime);
+    if (!plan) { res.status(400).json({ error: "Paket seçin." }); return; }
+    if (!req.body?.accept) { res.status(400).json({ error: "Ön bilgilendirme formunu ve mesafeli satış sözleşmesini onaylayın." }); return; }
+    const chk = checkBillingInfo(req.body?.billing);
+    if (!chk.info) { res.status(400).json({ error: chk.error }); return; }
+    const b = chk.info;
+    db.prepare("UPDATE users SET billing=?, phone=CASE WHEN phone='' THEN ? ELSE phone END, name=CASE WHEN name='' THEN ? ELSE name END WHERE id=?").run(JSON.stringify(b), b.phone, b.name, u.id);
+    const parts = b.name.split(/\s+/).filter(Boolean);
+    const id = newCheckout(u.id, "purchase", plan.id, plan.priceTry);
+    try {
+      const r = await client()!.initPayment({
+        price: plan.priceTry, callbackUrl: `${publicUrl(req)}/api/billing/iyzico/callback/${id}`, conversationId: id, basketId: id,
+        item: { id: plan.id, name: `Planhane ${plan.label}` },
+        buyer: {
+          id: `MN-${String(u.id).padStart(4, "0")}`, ip: req.ip ?? "",
+          name: parts.slice(0, -1).join(" "), surname: parts[parts.length - 1], email: u.email, gsmNumber: gsm(b.phone),
+          identityNumber: b.tckn || "11111111111",
+          billingAddress: { contactName: b.type === "kurumsal" ? b.company : b.name, city: b.city, country: "Turkey", address: b.address },
+        },
+      });
+      // Form içeriği yoksa iyzico'nun ödeme sayfasına yönlendirilir
+      const content = r.checkoutFormContent || (r.paymentPageUrl ? `<script>location.href=${JSON.stringify(r.paymentPageUrl)}</script>` : "");
+      db.prepare("UPDATE checkouts SET provider_token=?, content=? WHERE id=?").run(r.token, content, id);
+      res.json({ url: `${publicUrl(req)}/odeme/${id}`, id });
+    } catch (e) {
+      db.prepare("UPDATE checkouts SET status='failed', message=? WHERE id=?").run((e as Error).message.slice(0, 300), id);
+      fail(`Paket ödeme formu açılamadı: ${(e as Error).message}`);
       res.status(502).json({ error: "Ödeme sayfası şu an açılamadı. Biraz sonra yeniden deneyin ya da havale/EFT ile ödeyin." });
     }
   });
@@ -387,7 +429,7 @@ export function mountBilling(app: Express, d: Deps) {
   // ---------- iyzico dönüşleri ----------
   app.post("/api/billing/iyzico/callback/:id", express.urlencoded({ extended: false, limit: "100kb" }), async (req, res) => {
     const id = String(req.params.id);
-    const co = db.prepare("SELECT * FROM checkouts WHERE id=?").get(id) as { id: string; user_id: number; kind: string; plan: string; provider_token: string; status: string } | undefined;
+    const co = db.prepare("SELECT * FROM checkouts WHERE id=?").get(id) as { id: string; user_id: number; kind: string; plan: string; provider_token: string; status: string; amount_try: number } | undefined;
     const done = () => res.redirect(303, `/odeme/${encodeURIComponent(id)}/sonuc`);
     if (!co) { res.status(404).send("Ödeme bulunamadı"); return; }
     if (co.status !== "open") { done(); return; }
@@ -398,6 +440,25 @@ export function mountBilling(app: Express, d: Deps) {
         if (s) await reconcile(s).catch(() => {});
         finish("done", "Sonraki ödemeler yeni kartınızdan alınacak.");
         logEvent("card.update", s?.ref ?? "", "", "ok", null);
+        done(); return;
+      }
+      if (co.kind === "purchase") {
+        const r = await client()!.paymentResult(co.provider_token, co.id);
+        const paid = Number(r.paidPrice ?? 0);
+        if (r.paymentStatus !== "SUCCESS" || r.fraudStatus === -1 || (r.basketId && r.basketId !== co.id) || !r.paymentId) throw new IyzicoError("Ödeme tamamlanmadı.");
+        if (paid + 0.01 < co.amount_try) throw new IyzicoError("Ödeme tutarı paket fiyatıyla uyuşmuyor; bizimle iletişime geçin.");
+        const plan = d.plans().find((p) => p.id === co.plan);
+        const u = d.getUser(co.user_id);
+        if (!plan || !u) throw new IyzicoError("Paket bulunamadı; ödemeniz alındıysa bizimle iletişime geçin.");
+        if (!db.prepare("SELECT id FROM payments WHERE provider='iyzico' AND provider_ref=?").get(r.paymentId)) {
+          const now = Date.now();
+          const until = now + packageMs(plan);
+          db.prepare("UPDATE users SET plan=?, plan_start=?, plan_until=? WHERE id=?").run(plan.id, now, until, u.id);
+          db.prepare("INSERT INTO payments (user_id,at,plan,months,amount_try,until,note,provider,provider_ref) VALUES (?,?,?,?,?,?,?,?,?)")
+            .run(u.id, now, plan.id, 0, paid || co.amount_try, until, "Tek seferlik paket, kartla (iyzico)", "iyzico", r.paymentId);
+        }
+        db.prepare("INSERT INTO billing_events (at,provider,type,ref,order_ref,result,body) VALUES (?,?,?,?,?,?,?)").run(Date.now(), "iyzico", "purchase", "", r.paymentId, "ok", JSON.stringify({ user: co.user_id, plan: co.plan, paid }).slice(0, 4000));
+        finish("done", `${plan.label} açıldı. ${Math.round(packageMs(plan) / DAY)} gün içinde ${plan.generate} tasarım / revize ve ${plan.render} render hakkınız var.`);
         done(); return;
       }
       // Gönderilen belirteç yerine kendi sakladığımızı sorarız (başkasının ödemesi bu hesaba bağlanamaz)
