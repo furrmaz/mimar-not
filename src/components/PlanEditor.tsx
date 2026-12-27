@@ -27,6 +27,7 @@ export function PlanEditOverlay({ L, floor, program, onChange }: { L: BuildingLa
 
   const commit = (d: Drag) => {
     const design = { ...(program.design ?? {}) };
+    if (L.knobs) design.planKnobs = L.knobs;
     if (d.kind === "band") design.frontDepth = d.value;
     else {
       const xs = d.xs.slice();
@@ -87,7 +88,7 @@ export function PlanEditOverlay({ L, floor, program, onChange }: { L: BuildingLa
           </g>
         );
       })}
-      {(() => {
+      {!L.knobs?.single && !L.knobs?.rotate && (() => {
         const a = drag?.kind === "band" ? drag : band;
         const y = fr.Y(a.value);
         return (

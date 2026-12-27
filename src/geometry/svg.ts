@@ -274,7 +274,9 @@ export function planSVG(L: BuildingLayout, floor: FloorLayout, program: Program,
   const xr = X(L.W);
   const rightOps = opsOn("v", L.W);
   if (rightOps.length) vChain(chain([0, L.D, ...rightOps]), xr + 0.55 * S);
-  vChain(chain([0, L.D, L.hallBand.y, L.hallBand.y + L.hallBand.h]), xr + 1.1 * S);
+  // döndürülmüş planda hol boyuna uzanır: sağ cephedeki mekân bölümleri
+  const rightRooms = floor.rooms.filter((r) => near(r.rect.x + r.rect.w, L.W)).flatMap((r) => [r.rect.y, r.rect.y + r.rect.h]);
+  vChain(chain(L.rotated ? [0, L.D, ...rightRooms] : [0, L.D, L.hallBand.y, L.hallBand.y + L.hallBand.h]), xr + 1.1 * S);
   parts.push(dimLine(xr + 1.65 * S, Y(0), xr + 1.65 * S, Y(L.D), f2(L.D)));
   // sol cephe: açıklık zinciri
   const leftOps = opsOn("v", 0);
@@ -367,7 +369,8 @@ function openingPlan(o: Opening, L: BuildingLayout, X: (x: number) => number, Y:
   out.push(`<polyline points="${pts.join(" ")}" fill="none" stroke="${THIN}" stroke-width="0.7" stroke-dasharray="3 2"/>`);
   out.push(`<line x1="${hx}" y1="${hy}" x2="${lx}" y2="${ly}" stroke="${INK}" stroke-width="${strong ? 2.4 : 1.6}"/>`);
   if (strong) {
-    const [gx, gy] = P(o.center, o.line + s * (w + 0.35));
+    // giriş etiketi kapı yayının içinde (sığ antrede ortadaki mahal adıyla çakışmasın)
+    const [gx, gy] = P(o.center, o.line + s * (w > 2 ? w + 0.35 : 0.45));
     out.push(text(gx, gy + 4, w > 2 ? "GARAJ" : "GİRİŞ ▲", 10, { weight: 700, fill: "#c0392b" }));
   }
   return out.join("");

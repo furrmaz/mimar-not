@@ -57,6 +57,8 @@ export interface ModelOptions {
   avoid?: { x: number; y: number; w: number; d: number }[];
   /** Havuz (bina yerel koordinatında) */
   pool?: { x: number; y: number; w: number; h: number } | null;
+  /** Açık otopark park yerleri (bina yerel koordinatında); vaziyet planındaki yerleşimle aynı */
+  parking?: { x: number; y: number; w: number; h: number; dir: "dik" | "paralel" | "yan" }[];
   /** Tüm görünen katlarda mobilya (iç mekân gezintisi / düzenleme); kesik görünümde her zaman gösterilir */
   furniture?: boolean;
   /** İç mekân üslubu (mobilya, iç duvar ve döşeme renkleri); bkz. INTERIOR_STYLES */
@@ -386,7 +388,8 @@ export function buildModel(L: BuildingLayout, opts: ModelOptions, site?: { width
   if (opts.realistic && !explode) addFacadeAccents(root, L, visible);
   if (!opts.cutaway && !explode) addFacadeDetails(root, L, visible, isTopAll && opts.showRoof);
   if (site && siteLevels(L).sunken) root.add(sunkenSite(L, site, opts.entranceX, !!opts.realistic));
-  if (site && opts.realistic) root.add(landscape(L, site, opts.entranceX, (opts.avoid ?? []).concat(opts.pool ? [{ x: opts.pool.x, y: opts.pool.y, w: opts.pool.w, d: opts.pool.h }] : [])));
+  if (site && opts.realistic) root.add(landscape(L, site, opts.entranceX, (opts.avoid ?? []).concat(opts.pool ? [{ x: opts.pool.x, y: opts.pool.y, w: opts.pool.w, d: opts.pool.h }] : [], (opts.parking ?? []).map((q) => ({ x: q.x, y: q.y, w: q.w, d: q.h })))));
+  if (site && opts.parking?.length) root.add(parkingMesh(L, site, opts.parking, !!opts.realistic));
   if (site && opts.pool) {
     const q = opts.pool, dk = 1.2;
     const dy = groundAt(L, site, q.x + q.w / 2, q.y + q.h / 2) + 0.3;
@@ -901,6 +904,34 @@ function platformRect(L: BuildingLayout, site: { width: number; depth: number; o
   const x0 = Math.max(sx0 + 0.3, -2.5), x1 = Math.min(sx1 - 0.3, L.W + 2.5);
   const z0 = Math.max(sz0 + 0.3, -4), z1 = Math.min(sz1 - 0.3, L.D + 5);
   return { x0, x1, z0, z1 };
+}
+
+/** Açık otopark: her park yerine beton / parke taşı zemin, beyaz şerit çizgileri ve bir otomobil (vaziyet planıyla aynı yerde). */
+function parkingMesh(L: BuildingLayout, site: { width: number; depth: number; offsetX: number; offsetY: number }, stalls: NonNullable<ModelOptions["parking"]>, realistic: boolean) {
+  const g = new THREE.Group();
+  g.name = "Otopark";
+  const pave = realistic ? texturedMaterial("paving") : mats.slab;
+  const line = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.8 });
+  stalls.forEach((q, i) => {
+    const cx = q.x + q.w / 2, cz = q.y + q.h / 2;
+    const gy = groundAt(L, site, cx, cz);
+    g.add(box(q.w, 0.06, q.h, pave, cx, gy + 0.03, cz, "Park yeri"));
+    // şerit çizgileri: park yerinin iki uzun kenarı
+    const along = q.dir === "paralel" ? "x" : "z";
+    for (const sgn of [-1, 1]) {
+      if (along === "z") g.add(box(0.1, 0.012, q.h - 0.2, line, cx + sgn * (q.w / 2 - 0.05), gy + 0.066, cz, "Park çizgisi"));
+      else g.add(box(q.w - 0.2, 0.012, 0.1, line, cx, gy + 0.066, cz + sgn * (q.h / 2 - 0.05), "Park çizgisi"));
+    }
+    // otomobil: dik / yan park yerinde burnu binaya, paralel park yerinde yola paralel
+    const cw = 1.8, cl = 4.4;
+    const car = furnitureMesh(along === "z"
+      ? { kind: "car", x: cx - cw / 2, y: cz - cl / 2, w: cw, h: cl, height: 1.45, facing: q.dir === "yan" && i % 2 ? "s" : "n" }
+      : { kind: "car", x: cx - cl / 2, y: cz - cw / 2, w: cl, h: cw, height: 1.45, facing: "w" }, gy + 0.06);
+    car.name = "Otomobil";
+    g.add(car);
+  });
+  g.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  return g;
 }
 
 /** Sahnedeki (x, z) noktasında bitmiş zemin kotu: yol kotunun altındaki arsada teras ya da arsa zemini. */

@@ -418,7 +418,9 @@ function drawPlan(d: Space, L: BuildingLayout, fl: BuildingLayout["floors"][numb
   const ry = opChain("v", L.W, L.D);
   for (let i = 0; i < ry.length - 1; i++) if (ry[i + 1] - ry[i] > 0.04) d.dim("A-OLCU", ox + L.W, oy + ry[i], ox + L.W, oy + ry[i + 1], 0.45);
   d.dim("A-OLCU", ox + L.W, oy, ox + L.W, oy + L.D, 1.6);
-  const ys = [0, L.hallBand.y, L.hallBand.y + L.hallBand.h, L.D];
+  const ys = L.rotated
+    ? Array.from(new Set([0, L.D, ...fl.rooms.filter((r) => near(r.rect.x + r.rect.w, L.W)).flatMap((r) => [+r.rect.y.toFixed(3), +(r.rect.y + r.rect.h).toFixed(3)])])).sort((a, b) => a - b)
+    : [0, L.hallBand.y, L.hallBand.y + L.hallBand.h, L.D];
   for (let i = 0; i < ys.length - 1; i++) d.dim("A-OLCU", ox + L.W, oy + ys[i], ox + L.W, oy + ys[i + 1], 1.0);
   // kesit hattı
   const ax = ox + L.cutX;
