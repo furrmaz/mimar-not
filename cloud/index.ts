@@ -77,6 +77,8 @@ function start() {
   // Web uygulaması (VITE_CLOUD_URL=same-origin ile derlenmiş)
   const web = path.join(root, "dist-web");
   if (fs.existsSync(web)) {
+    // sw.js (ana ekran uygulaması) her açılışta yeniden denetlensin ki yeni sürüm hemen gelsin
+    app.get("/app/sw.js", (_req, res, next) => { res.setHeader("Cache-Control", "no-cache"); next(); });
     app.use("/app", express.static(web));
     app.get(/^\/app(\/.*)?$/, (_req, res) => res.sendFile(path.join(web, "index.html")));
   }
