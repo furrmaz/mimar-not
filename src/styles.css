@@ -841,3 +841,18 @@ table.takeoff td.num { white-space: nowrap; }
 .layout.wide > .notes { display: none; }
 .cad-notes-toggle { margin-bottom: 6px; }
 .cad-log { height: 58px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+/* Ana ekrana ekle bandı (web paneli, PWA) */
+.install-hint {
+  position: fixed; left: 50%; transform: translateX(-50%); z-index: 15;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  width: min(560px, calc(100% - 20px)); display: flex; gap: 12px; align-items: flex-start;
+  padding: 12px 14px; border-radius: 14px; background: var(--panel, #fff); color: var(--ink, #222);
+  border: 1px solid var(--line, #ddd); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18); font-size: 14px; line-height: 1.4;
+}
+.install-hint img { border-radius: 10px; flex: none; }
+.install-hint .install-text { display: grid; gap: 4px; flex: 1; }
+.install-hint .install-actions { display: flex; flex-direction: column; gap: 6px; flex: none; }
+@media (max-width: 480px) { .install-hint { flex-wrap: wrap; } .install-hint .install-actions { flex-direction: row; width: 100%; justify-content: flex-end; } }
+@media (display-mode: standalone) { .install-hint { display: none; } }
+/* Hesap/ayar penceresi açıkken bant araya girmesin */
+body:has(.modal-bg) .install-hint { display: none; }

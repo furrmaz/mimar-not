@@ -1,3 +1,4 @@
+import { isIOS, isStandalone } from "./pwa";
 import { officePrefsText } from "./lessons";
 import { callGenerate, ApiError, isNative } from "./platform";
 import type { Program } from "./shared/schema";
@@ -126,6 +127,20 @@ export async function generateProgram(
 
 export function download(name: string, content: BlobPart | Uint8Array, type: string) {
   const blob = new Blob([content as BlobPart], { type });
+  // iPhone/iPad'de ana ekrandan açılan uygulamada indirme yerine paylaşım sayfası: Dosyalar'a kaydet, AirDrop, Mail
+  if (isStandalone() && isIOS()) {
+    const file = new File([blob], name, { type });
+    if (navigator.canShare?.({ files: [file] })) {
+      navigator.share({ files: [file], title: name }).catch((e: unknown) => {
+        if ((e as { name?: string })?.name !== "AbortError") saveViaLink(name, blob);
+      });
+      return;
+    }
+  }
+  saveViaLink(name, blob);
+}
+
+function saveViaLink(name: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

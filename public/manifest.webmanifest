@@ -1,0 +1,20 @@
+{
+  "id": "./",
+  "name": "Planhane",
+  "short_name": "Planhane",
+  "description": "Müşteri görüşmesi notlarından kat planı, kesit, cephe ve 3D model.",
+  "lang": "tr",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f5f4f1",
+  "theme_color": "#b5532e",
+  "categories": ["productivity", "business", "design"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
