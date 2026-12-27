@@ -37,13 +37,15 @@ export function floorFit(fl: FloorLayout): FitIssue[] {
     const a = Math.max(r.rect.w, r.rect.h), b = Math.min(r.rect.w, r.rect.h);
     const { ratio, side } = limits(r);
     if (ratio && a / b > ratio) out.push({ room: r.name, kind: "serit", cost: 4 + 8 * (a / b - ratio) });
+    // sınırın altında da uzun oda (1:1.6'dan uzun) hafif ceza: 3,3 × 6,5 m'lik yatak odası "geçer" sayılmasın
+    else if (ratio && a / b > 1.6 && !SMALL.has(r.type)) out.push({ room: r.name, kind: "serit", cost: 3 * (a / b - 1.6) / (ratio - 1.6 || 1) });
     if (SMALL.has(r.type) && a / b > 3.2) out.push({ room: r.name, kind: "serit", cost: 1 + (a / b - 3.2) });
     if (side && b < side - 0.01) out.push({ room: r.name, kind: "dar", cost: 6 + 20 * (side - b) });
     if (r.requestedArea > 0) {
       const dev = (r.rect.w * r.rect.h) / r.requestedArea - 1;
       // küçük hacimlerde (kiler, depo) fazla alan boşa gider; yaşama mahallerinde biraz büyük olması sorun değil
       const over = SMALL.has(r.type) ? 0.5 : 0.35;
-      if (dev > over) out.push({ room: r.name, kind: "alan", cost: Math.min(6, (dev - over) * (SMALL.has(r.type) ? 4 : 3)) });
+      if (dev > over) out.push({ room: r.name, kind: "alan", cost: Math.min(8, (dev - over) * (SMALL.has(r.type) ? 4 : 6)) });
       if (dev < -0.2) out.push({ room: r.name, kind: "alan", cost: (-dev - 0.2) * 12 });
     }
   }

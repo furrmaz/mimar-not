@@ -216,6 +216,9 @@ export interface DesignOptions {
   frontDepth?: number;
   /** "<kat>-<bant>" → sütun sınırlarının x koordinatları */
   cols?: Record<string, number[]>;
+  /** Plan aramasının seçtiği iç ayarlar (tek bant, döndürme, oda taşımaları...): mimar sütun / bant düzenlediğinde
+   *  aynı plan üzerinden devam edilsin diye saklanır */
+  planKnobs?: { single?: boolean; rotate?: boolean; noEnd?: boolean; shareBias?: number; moves?: Record<number, string[]>; flipBands?: Record<number, ("front" | "back")[]> };
   /** Mimarın seçtiği kütle biçimi (programdakini geçersiz kılar) */
   massing?: Massing;
   /** Arsa eğimi (%), sokaktan arkaya: artı yükselir, eksi alçalır (programdakini geçersiz kılar) */
@@ -232,7 +235,33 @@ export interface DesignOptions {
   sun?: { facing?: "G" | "K" | "D" | "B"; month?: number; hour?: number };
   /** İç mekân: "<blok>:<kat>" → elle düzenlenmiş mobilya listesi (sig: oda düzeninin imzası; odalar değişince geçersiz) */
   furniture?: Record<string, { sig: string; items: { id?: string; kind: string; x: number; y: number; w: number; h: number; height: number; facing: "n" | "s" | "e" | "w" }[] }>;
+  /** Profesyonel paneldeki CAD çizimi: "<blok>:<kat>" → çizim öğeleri. exploded: otomatik plan çizime açıldı
+   *  (paftada ve DXF'te otomatik plan yerine bu çizim kullanılır); değilse öğeler otomatik planın üstüne eklenir. */
+  cad?: Record<string, CadSheet>;
+  /** CAD katmanları (ad, renk, açık/kapalı, kilit) */
+  cadLayers?: CadLayer[];
 }
+
+export type V2 = [number, number];
+interface CadBase { id: string; layer: string }
+export type CadOpenKind = "door" | "window" | "balconyDoor" | "passage" | "entrance";
+/** CAD öğeleri dünya koordinatında (m): x sağa, y bahçeye (plan yukarı). Açılar derece, saat yönü tersine. */
+export type CadEnt = CadBase & (
+  | { type: "line"; a: V2; b: V2 }
+  | { type: "pline"; pts: V2[]; closed?: boolean }
+  | { type: "circle"; c: V2; r: number }
+  | { type: "arc"; c: V2; r: number; a0: number; a1: number }
+  | { type: "text"; p: V2; h: number; s: string; rot?: number }
+  /** Hizalı ölçü: off, a→b yönünün soluna doğru ölçü çizgisi uzaklığı */
+  | { type: "dim"; a: V2; b: V2; off: number }
+  /** Duvar: eksen a→b, kalınlık t; üstündeki kapı/pencere duvarı otomatik keser */
+  | { type: "wall"; a: V2; b: V2; t: number }
+  /** Kapı / pencere: merkez c, genişlik w, duvar yönü ang, duvar kalınlığı t; swing açılma yönü (duvarın solu +1), hand menteşe tarafı (-1 başta, +1 sonda) */
+  | { type: "open"; kind: CadOpenKind; c: V2; w: number; ang: number; t: number; swing: 1 | -1; hand: 1 | -1 }
+  | { type: "hatch"; pts: V2[]; pat: "solid" | "ansi31" | "ansi37" }
+);
+export interface CadSheet { exploded?: boolean; sig?: string; ents: CadEnt[] }
+export interface CadLayer { name: string; color: string; visible?: boolean; locked?: boolean }
 export type Requirement = z.infer<typeof ProgramSchema>["requirements"][number];
 export type Program = Omit<z.infer<typeof ProgramSchema>, "floors" | "unitTypes" | "blocks" | "blockSpacing" | "facade" | "requirements" | "imageReadings" | "massing"> & {
   /** Eski proje dosyalarında yoktur (sade kutu) */

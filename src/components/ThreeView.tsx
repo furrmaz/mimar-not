@@ -16,7 +16,7 @@ import { planFrame, planSVG } from "../geometry/svg";
 import { ModelSummary } from "./ModelSummary";
 import type { AuditResult } from "../geometry/audit";
 import type { Program } from "../shared/schema";
-import { sitePool, zoningCheck } from "../geometry/zoning";
+import { parkingStalls, sitePool, zoningCheck } from "../geometry/zoning";
 import { saveOutput } from "../store";
 import { RenderDialog, type RenderCapture } from "./RenderDialog";
 import { aspectValue, nearestAspect, type CameraInfo } from "../shared/render";
@@ -683,7 +683,9 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
     const avoid = others.map((b) => ({ x: b.x - z.building.x, y: b.y - z.building.y, w: b.L.W, d: b.L.D }));
     const sp = sitePool(program, layout, z);
     const pool = sp ? { x: sp.x - z.building.x, y: sp.y - z.building.y, w: sp.w, h: sp.h } : null;
-    const model = buildModel(layout, { ...eff, materials: program.materials, facade: program.facade, entranceX, avoid, pool }, { width: program.site.width, depth: program.site.depth, offsetX: z.building.x, offsetY: z.building.y });
+    // açık otopark: vaziyet planındaki park yerleri 3D'de de (zemin, çizgi, otomobil)
+    const parking = z.blocks ? [] : parkingStalls(program, layout, z).map((q) => ({ ...q, x: q.x - z.building.x, y: q.y - z.building.y }));
+    const model = buildModel(layout, { ...eff, materials: program.materials, facade: program.facade, entranceX, avoid, pool, parking }, { width: program.site.width, depth: program.site.depth, offsetX: z.building.x, offsetY: z.building.y });
     // çok bloklu: diğer bloklar da arsada
     for (const b of others) {
       const m = buildModel(b.L, { ...eff, furniture: false, materials: program.materials, facade: program.facade });

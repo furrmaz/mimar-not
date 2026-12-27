@@ -22,6 +22,7 @@
     "test:site": "tsx scripts/test-sunken-site.ts",
     "test:villa": "tsx scripts/test-villa.ts",
     "test:dxf": "tsx scripts/test-dxf.ts",
+    "test:cad": "tsx scripts/test-cad.ts",
     "test:interior": "tsx scripts/test-interior.ts",
     "test:audit": "tsx scripts/test-audit.ts",
     "test:sheets": "tsx scripts/test-sheets.ts",

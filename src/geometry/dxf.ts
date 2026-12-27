@@ -17,6 +17,7 @@ import { furnishFloor, furnitureLabel, furnitureSymbol, localSize, type Furnitur
 import { lightingPlan } from "./interior";
 import { mepPlan } from "./mep";
 import { kotText } from "./kot";
+import { cadLayers, cadSheet, cadToDXF, hexToAci } from "./cad";
 import { DxfDoc, type LayerDef, type LtypeDef, type Pt, type Space } from "./dxfwriter";
 
 export type DxfUnit = "m" | "cm" | "mm";
@@ -87,8 +88,11 @@ export const EK4_LAYERS: Record<string, string> = {
   "A-CATI": "MM-CATI-GENEL", "A-ZEMIN": "MM-CEPH-ZEMIN", "A-ZEMIN-TARAMA": "MM-CEPH-ZEMIN-T",
   "A-CEPHE": "MM-CEPH-SILUET", "A-CEPHE-GERI": "MM-CEPH-GORUNEN",
   "A-ARSA": "MM-ADPL-SINIR", "A-CEKME": "MM-CKMS-SINIR", "A-OTOPARK": "MM-DIGR-OTOPARK", "A-HAVUZ": "MM-DIGR-HAVUZ",
+  "A-CIZIM": "MM-GENL-CIZIM", "A-YAZI": "MM-GENL-YAZI", "A-TARAMA": "MM-GENL-TARAMA",
   "A-KUZEY": "MM-GENL-KUZEY", "A-BASLIK": "MM-GENL-YAZI", "A-PAFTA": "MM-GENL-GRCERCEVE", "A-ANTET": "MM-GENL-ANTET", "A-GORUNUM": "MM-DIGR-GORUNUM",
 };
+/** Planhane CAD katmanlarının AutoCAD rengi (yalnız DXF'te tanımlı olmayanlar) */
+const CAD_ACI: Record<string, number> = { "A-CIZIM": 7, "A-YAZI": 2, "A-TARAMA": 8 };
 export type DxfLayerScheme = "ek4" | "planhane";
 
 const SHEET_GAP = 6; // çizimler arası boşluk (m)
@@ -215,7 +219,9 @@ function drawSheet(doc: DxfDoc, sh: Sheet, program: Program, ant?: DxfAntet) {
 export function buildDXF(L: BuildingLayout, program: Program, unit: DxfUnit = "m", ant?: DxfAntet, scheme: DxfLayerScheme = "ek4"): Uint8Array {
   const k = UNIT_SCALE[unit];
   const doc = new DxfDoc(k, INSUNITS[unit]);
-  doc.layers = LAYERS;
+  // CAD çiziminde kullanıcının açtığı katmanlar da tanımlanır
+  const known = new Set(LAYERS.map((l) => l.name));
+  doc.layers = [...LAYERS, ...cadLayers(program).filter((l) => !known.has(l.name)).map((l): LayerDef => ({ name: l.name, color: CAD_ACI[l.name] ?? hexToAci(l.color), lw: l.name === "A-TARAMA" ? 9 : 18 }))];
   if (scheme === "ek4") doc.layerMap = EK4_LAYERS;
   doc.ltypes = LTYPES;
   // 1/100 ölçü stili: yazı 1.8 mm, eğik uç 1.2 mm; ölçü değerleri metre, iki ondalık
@@ -291,6 +297,13 @@ function earth(d: Space, top: Pt[], depth: number) {
 // ---------------------------------------------------------------- PLAN
 function drawPlan(d: Space, L: BuildingLayout, fl: BuildingLayout["floors"][number], ox: number, oy: number, program: Program) {
   const P = (x: number, y: number): [number, number] => [ox + x, oy + y];
+  const cad = cadSheet(program, fl.level);
+  if (cad?.exploded) return void cadToDXF(d, cad.ents, cadLayers(program), P);
+  drawAutoPlan(d, L, fl, ox, oy, program, P);
+  if (cad) cadToDXF(d, cad.ents, cadLayers(program), P);
+}
+
+function drawAutoPlan(d: Space, L: BuildingLayout, fl: BuildingLayout["floors"][number], ox: number, oy: number, program: Program, P: (x: number, y: number) => [number, number]) {
   for (const w of fl.walls) {
     const t = w.thickness / 2;
     const [x, y] = w.orient === "h" ? P(w.a, w.line - t) : P(w.line - t, w.a);
@@ -419,7 +432,9 @@ function drawPlan(d: Space, L: BuildingLayout, fl: BuildingLayout["floors"][numb
   const ry = opChain("v", L.W, L.D);
   for (let i = 0; i < ry.length - 1; i++) if (ry[i + 1] - ry[i] > 0.04) d.dim("A-OLCU", ox + L.W, oy + ry[i], ox + L.W, oy + ry[i + 1], 0.45);
   d.dim("A-OLCU", ox + L.W, oy, ox + L.W, oy + L.D, 1.6);
-  const ys = [0, L.hallBand.y, L.hallBand.y + L.hallBand.h, L.D];
+  const ys = L.rotated
+    ? Array.from(new Set([0, L.D, ...fl.rooms.filter((r) => near(r.rect.x + r.rect.w, L.W)).flatMap((r) => [+r.rect.y.toFixed(3), +(r.rect.y + r.rect.h).toFixed(3)])])).sort((a, b) => a - b)
+    : [0, L.hallBand.y, L.hallBand.y + L.hallBand.h, L.D];
   for (let i = 0; i < ys.length - 1; i++) d.dim("A-OLCU", ox + L.W, oy + ys[i], ox + L.W, oy + ys[i + 1], 1.0);
   // kesit hattı
   const ax = ox + L.cutX;

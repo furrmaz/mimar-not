@@ -32,6 +32,7 @@ import { buildIFC } from "./geometry/ifc";
 import { UpdateButton } from "./components/UpdateButton";
 import { BriefPanel } from "./components/BriefPanel";
 import { HomeWizard } from "./components/HomeWizard";
+import { CadEditor } from "./components/CadEditor";
 import { RevisionBox } from "./components/RevisionBox";
 import { applyBrief, briefForPrompt, dataUrlToImage } from "./brief";
 import { loadOffice, todayTR, type OfficeInfo } from "./office";
@@ -60,10 +61,11 @@ import { cachedMe, cloudConfigured, onAccount, refreshMe, signedIn, type Me } fr
 /** Demo derlemesi (VITE_DEMO=1): API ve indirmeler olmadan, örnek projeyle açılır. */
 const DEMO = import.meta.env.VITE_DEMO === "1";
 
-type Tab = "program" | "plan" | "section" | "elevation" | "3d" | "zoning" | "areas" | "audit" | "sheets" | "compare";
+type Tab = "program" | "plan" | "cad" | "section" | "elevation" | "3d" | "zoning" | "areas" | "audit" | "sheets" | "compare";
 const TABS: { id: Tab; label: string }[] = [
   { id: "program", label: "Program" },
   { id: "plan", label: "Kat Planları" },
+  { id: "cad", label: "CAD Çizim" },
   { id: "section", label: "Kesit" },
   { id: "elevation", label: "Cepheler" },
   { id: "3d", label: "3D Model" },
@@ -72,6 +74,16 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "areas", label: "Alanlar & Maliyet" },
   { id: "audit", label: "Denetim" },
 ];
+
+/** Bireysel (ev sahibi) paneli: sade sekmeler, mimari / ruhsat araçları yok */
+const SIMPLE_TABS: { id: Tab; label: string }[] = [
+  { id: "plan", label: "Planlar" },
+  { id: "3d", label: "3D & İçini gez" },
+  { id: "elevation", label: "Dış görünüş" },
+  { id: "areas", label: "Alanlar & Maliyet" },
+  { id: "program", label: "İsteklerim" },
+];
+type Panel = "pro" | "ev";
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>(() => {
@@ -83,6 +95,8 @@ export default function App() {
   const [activeId, setActiveId] = useState(projects[0].id);
   const [tab, setTab] = useState<Tab>(DEMO ? "plan" : "program");
   const [editPlan, setEditPlan] = useState(false);
+  /** CAD sekmesinde not paneli varsayılan kapalı (çizim alanı geniş) */
+  const [showNotes, setShowNotes] = useState(false);
   const [office, setOffice] = useState<OfficeInfo>(loadOffice);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -103,6 +117,13 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(() => (signedIn() ? cachedMe() : null));
   /** Ev sahibi hesabı: notlar ekranı mimar diliyle değil, adım adım sorularla */
   const owner = me?.kind === "bireysel";
+  /** İki panel: profesyonel (mimar, CAD ve ruhsat araçları) ve bireysel (ev sahibi, sade). Ev sahibi hesabı hep bireysel panelde. */
+  const [panelPref, setPanelPref] = useState<Panel>(() => {
+    try { return (localStorage.getItem("mimar-not.panel") as Panel) || (ownerLink() ? "ev" : "pro"); } catch { return "pro"; }
+  });
+  useEffect(() => { try { localStorage.setItem("mimar-not.panel", panelPref); } catch { /* yoksay */ } }, [panelPref]);
+  const panel: Panel = owner ? "ev" : panelPref;
+  const simple = panel === "ev";
   const [wizard, setWizard] = useState(false);
   // Sitedeki "Ev sahipleri" bağlantısından gelen ziyaretçiye hesap penceresi hemen açılır
   const [account, setAccount] = useState<{ reason?: string } | null>(() => (CLOUD && !signedIn() && ownerLink() ? {} : null));
@@ -203,6 +224,7 @@ export default function App() {
     } catch (e) { setError((e as Error).message); }
   };
   useEffect(() => { if (tab === "compare" && !project.existing) setTab("plan"); }, [tab, project.existing]);
+  useEffect(() => { if (simple && !SIMPLE_TABS.some((t) => t.id === tab)) setTab("plan"); if (simple) setEditPlan(false); }, [simple, tab]);
   useEffect(() => {
     if (layout && floorIdx >= layout.floors.length) setFloorIdx(0);
   }, [layout, floorIdx]);
@@ -462,7 +484,7 @@ export default function App() {
   };
 
   return (
-    <div className={`app ${DEMO ? "demo" : ""}`}>
+    <div className={`app ${DEMO ? "demo" : ""} panel-${panel}`}>
       <header className="topbar">
         <div className="brand">
           <span className="logo" aria-hidden>
@@ -496,9 +518,16 @@ export default function App() {
           </button>
         )}
         <span className="spacer" />
+        {!owner && !DEMO && (
+          <div className="panel-switch" role="group" aria-label="Panel">
+            <button className={!simple ? "active" : ""} onClick={() => setPanelPref("pro")} title="Mimar ve ofisler için: CAD çizim, DXF/IFC, ruhsat seti, denetim, imar">Profesyonel</button>
+            <button className={simple ? "active" : ""} onClick={() => setPanelPref("ev")} title="Ev sahipleri için sade panel: adım adım sorular, planlar, 3D gezinti, maliyet. Mimarlar müşterisine bu görünümle sunum yapabilir.">Bireysel</button>
+          </div>
+        )}
+        {owner && <span className="badge panel-badge">Ev sahibi paneli</span>}
         <UpdateButton onMessage={setToast} />
-        {CLOUD && !owner && <button className="btn ghost small" onClick={() => setShowOffice(true)} title="Müşteriler, tahsilatlar, giderler ve dosyalar">Ofis</button>}
-        {CLOUD && !owner && <button className="btn ghost small" onClick={() => setShowTeam(true)} title="Ofisinizdeki mimarlarla ortak projeler ve sürümler">Ekip</button>}
+        {CLOUD && !simple && <button className="btn ghost small" onClick={() => setShowOffice(true)} title="Müşteriler, tahsilatlar, giderler ve dosyalar">Ofis</button>}
+        {CLOUD && !simple && <button className="btn ghost small" onClick={() => setShowTeam(true)} title="Ofisinizdeki mimarlarla ortak projeler ve sürümler">Ekip</button>}
         {CLOUD && <AccountChip me={me} onClick={() => setAccount({})} />}
         {desktop && <button className="btn ghost small" onClick={() => desktop!.openFolder(program?.projectName || project.title)}>Çıktı klasörü</button>}
         <button className="btn ghost small" onClick={() => setShowSettings(true)}>Ayarlar</button>
@@ -514,10 +543,10 @@ export default function App() {
       {showSettings && <SettingsDialog onOffice={setOffice} onClose={() => { setShowSettings(false); refreshHealth(); }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
 
-      <div className="layout">
+      <div className={`layout ${tab === "cad" && !simple && !showNotes ? "wide" : ""}`}>
         <aside className="notes">
           <div className="notes-head">
-            <h2>{owner ? "Evinizi anlatın" : "Görüşme notları"}</h2>
+            <h2>{simple ? "Evinizi anlatın" : "Görüşme notları"}</h2>
             {desktop ? (
               <span className="muted small" title="Windows'un yerleşik sesli yazması, imleç not alanındayken çalışır">Sesle yazmak için <kbd>Win</kbd> + <kbd>H</kbd></span>
             ) : dictation.supported && (
@@ -526,15 +555,15 @@ export default function App() {
               </button>
             )}
           </div>
-          {!DEMO && !owner && <MeetingRecorder projectName={program?.projectName || project.title} onAppend={(text) => setProjects((list) => list.map((p) => (p.id === project.id ? { ...p, notes: (p.notes.trimEnd() + text).replace(/^\s+/, ""), updatedAt: Date.now() } : p)))} />}
-          {owner && (wizard || !project.notes.trim()) && !program && (wizard
+          {!DEMO && !simple && <MeetingRecorder projectName={program?.projectName || project.title} onAppend={(text) => setProjects((list) => list.map((p) => (p.id === project.id ? { ...p, notes: (p.notes.trimEnd() + text).replace(/^\s+/, ""), updatedAt: Date.now() } : p)))} />}
+          {simple && (wizard || !project.notes.trim()) && !program && (wizard
             ? <HomeWizard brief={project.brief ?? {}} onClose={() => setWizard(false)}
                 onApply={(notes, brief) => { update({ notes: (project.notes.trim() ? project.notes.trimEnd() + " " : "") + notes, brief }); setWizard(false); setToast("Cevaplarınız notlara eklendi. İsterseniz düzenleyin, sonra \"Evimi tasarla\"ya basın."); }} />
             : <button className="btn wizard-open" onClick={() => setWizard(true)}>Soruları adım adım cevapla</button>)}
           <textarea
             value={project.notes + (dictation.interim ? " " + dictation.interim : "")}
             onChange={(e) => update({ notes: e.target.value })}
-            placeholder={owner
+            placeholder={simple
               ? "Hayalinizdeki evi kendi cümlelerinizle yazın ya da sesle anlatın.\n\nÖr: 2 katlı bahçeli bir ev istiyoruz, 3 yatak odası olsun, mutfak salona açılsın, salondan bahçeye çıkılsın, arsamız 500 m²…"
               : "Müşterinin anlattıklarını olduğu gibi yazın ya da sesle dikte edin.\n\nÖr: 2 katlı ev, 3 yatak odası, açık mutfak, bahçeye bakan salon, 400 m² arsa, TAKS 0.30…"}
           />
@@ -556,7 +585,7 @@ export default function App() {
           )}
           <div className="actions">
             <button className="btn primary" disabled={busy || !canGenerate} onClick={() => run("new")}>
-              {busy ? "Planhane programı çıkarıyor…" : owner ? "Evimi tasarla" : "Proje üret"}
+              {busy ? "Planhane programı çıkarıyor…" : simple ? "Evimi tasarla" : "Proje üret"}
             </button>
             {program && (
               <button className="btn" disabled={busy || !canGenerate} onClick={() => run("update")} title="Mevcut programı koruyarak notlardaki değişiklikleri uygula">
@@ -595,8 +624,8 @@ export default function App() {
         <main className="workspace">
           {!view || !layout ? (
             <div className="empty">
-              <h1>{owner ? "Hayalinizdeki ev, birkaç dakikada." : "Görüşme notundan çizim setine, tek tuşla."}</h1>
-              <p>{owner
+              <h1>{simple ? "Hayalinizdeki ev, birkaç dakikada." : "Görüşme notundan çizim setine, tek tuşla."}</h1>
+              <p>{simple
                 ? <>Soldaki soruları cevaplayın ya da evinizi kendi cümlelerinizle anlatın, sonra <b>Evimi tasarla</b>'ya basın. Beğenmediğiniz yeri revize hakkınızla değiştirebilirsiniz.</>
                 : <>Soldaki alana müşterinin isteklerini yazın ya da sesle dikte edin, sonra <b>Proje üret</b>'e basın.</>}</p>
               <ol>
@@ -612,10 +641,16 @@ export default function App() {
           ) : (
             <>
               <nav className="tabs">
-                {(project.existing ? [...TABS, { id: "compare" as Tab, label: "Mevcut ↔ Öneri" }] : TABS).map((t) => (
+                {(simple ? SIMPLE_TABS : project.existing ? [...TABS, { id: "compare" as Tab, label: "Mevcut ↔ Öneri" }] : TABS).map((t) => (
                   <button key={t.id} className={tab === t.id ? "active" : ""} onClick={() => setTab(t.id)}>{t.label}{t.id === "audit" && audit ? ` (${audit.open})` : ""}</button>
                 ))}
                 <span className="spacer" />
+                {simple ? (
+                <div className="export">
+                  {!isNative() && <button className="btn small primary-outline" onClick={() => void savePDF("sunum")} title="Evinizin planları, görünüşleri, mekân listesi ve yaklaşık maliyeti tek PDF'te">Evimin dosyası (PDF)</button>}
+                  {CLOUD && <button className="btn small" onClick={() => setShowShare(true)} title="Ailenize ya da mimarınıza salt okunur bağlantı gönderin">Paylaş</button>}
+                </div>
+                ) : (
                 <div className="export">
                   <select className="unit" value={dxfUnit} onChange={(e) => setDxfUnit(e.target.value as DxfUnit)} title="DXF çizim birimi">
                     <option value="cm">cm</option>
@@ -642,6 +677,7 @@ export default function App() {
                   {!isNative() && <button className="btn small" onClick={() => void savePDF("sunum")} title="Müşteriye verilecek sunum: kapak, proje özeti, mekân listesi, renkli planlar, cepheler ve yaklaşık maliyet">Müşteri sunumu (PDF)</button>}
                   {CLOUD && <button className="btn small" onClick={() => setShowShare(true)} title="Müşterinize salt okunur bağlantı gönderin: sunum turunu izler, odaları gezer, plan üstüne yorum bırakır">Müşteriyle paylaş</button>}
                 </div>
+                )}
               </nav>
               <div className="tab-body">
                 {multi && (
@@ -654,26 +690,27 @@ export default function App() {
                   </div>
                 )}
                 {tab === "program" && <RequirementsCard program={program!} brief={project.brief} busy={busy} onFix={(t) => void revise(t)} />}
-                {tab === "program" && (multi ? <BlocksEditor program={program!} blockIndex={blockSel} onChange={setProgram} /> : <ProgramEditor program={view} layout={layout} onChange={setView} />)}
+                {tab === "program" && !simple && (multi ? <BlocksEditor program={program!} blockIndex={blockSel} onChange={setProgram} /> : <ProgramEditor program={view} layout={layout} onChange={setView} />)}
                 {tab === "plan" && (
                   <>
                     <VariantPicker program={view} onChange={setView} />
                     <StylePicker program={view} apartment={layout.apartment} onChange={setView} />
-                    {!layout.apartment && <MassingPicker program={view} layout={layout} onChange={setView} />}
+                    {!layout.apartment && !simple && <MassingPicker program={view} layout={layout} onChange={setView} />}
                     <div className="subtabs">
                       {layout.floors.map((f, i) => (
                         <button key={f.level} className={floorIdx === i ? "active" : ""} onClick={() => setFloorIdx(i)}>{f.name}</button>
                       ))}
                       <span className="spacer" />
-                      <button className={showMep ? "active" : ""} onClick={() => setShowMep(!showMep)} title="Islak hacim şaftları, pis su / temiz su hatları, elektrik panosu ve kombi (avan şema)">Tesisat şeması</button>
+                      {!simple && <button className={showMep ? "active" : ""} onClick={() => setShowMep(!showMep)} title="Islak hacim şaftları, pis su / temiz su hatları, elektrik panosu ve kombi (avan şema)">Tesisat şeması</button>}
                       <button className={showSmart ? "active" : ""} onClick={() => setShowSmart(!showSmart)} title="Youvam akıllı ev ön planındaki cihazları (anahtar, perde motoru, sensörler, kilit, interkom, panel) plan üstünde göster">Akıllı ev</button>
-                      <button className={showMarks ? "active" : ""} onClick={() => { setShowMarks(!showMarks); setFocus(null); }} title="Denetimde bulunan sorunları bu katta daireyle göster">Denetim işaretleri</button>
+                      {!simple && <button className={showMarks ? "active" : ""} onClick={() => { setShowMarks(!showMarks); setFocus(null); }} title="Denetimde bulunan sorunları bu katta daireyle göster">Denetim işaretleri</button>}
                       <button className={noting ? "active" : ""} onClick={() => { setNoting(!noting); setEditPlan(false); }} title="Plana nokta ya da çerçeve not bırak; sonra Planhane hepsini sırayla düzeltsin">
-                        {noting ? "Not bırakmayı bitir" : "📌 Not bırak"}{planNotes.filter((n) => !n.done).length ? ` (${planNotes.filter((n) => !n.done).length})` : ""}
+                        {noting ? "Not bırakmayı bitir" : simple ? "📌 Değişiklik iste" : "📌 Not bırak"}{planNotes.filter((n) => !n.done).length ? ` (${planNotes.filter((n) => !n.done).length})` : ""}
                       </button>
-                      <button className={editPlan ? "active" : ""} onClick={() => { setEditPlan(!editPlan); setNoting(false); }} title="Oda sınırlarını ve hol bandını sürükleyerek değiştir">
+                      {!simple && <button className={editPlan ? "active" : ""} onClick={() => { setEditPlan(!editPlan); setNoting(false); }} title="Oda sınırlarını ve hol bandını sürükleyerek değiştir">
                         {editPlan ? "Düzenlemeyi bitir" : "✎ Sınırları düzenle"}
-                      </button>
+                      </button>}
+                      {!simple && <button onClick={() => setTab("cad")} title="Planı CAD ekranında çizin ve düzenleyin: duvar, kapı, pencere, ölçü, yazı, tarama, katmanlar">CAD'de düzenle</button>}
                       {(view.design?.cols || view.design?.frontDepth != null) && (
                         <button onClick={() => setView({ ...view, design: { variant: view.design?.variant, massing: view.design?.massing } })} title="Elle yapılan sınır değişikliklerini geri al">Otomatiğe dön</button>
                       )}
@@ -731,7 +768,13 @@ export default function App() {
                         </section>
                       ) : null;
                     })()}
-                    <AdjacencyCard program={view} layout={layout} />
+                    {!simple && <AdjacencyCard program={view} layout={layout} />}
+                  </>
+                )}
+                {tab === "cad" && !simple && (
+                  <>
+                    <button className="link small cad-notes-toggle" onClick={() => setShowNotes(!showNotes)}>{showNotes ? "◂ Notları gizle (geniş çizim alanı)" : "▸ Görüşme notlarını göster"}</button>
+                    <CadEditor L={layout} program={view} onChange={setView} />
                   </>
                 )}
                 {tab === "section" && <SvgSheet svg={sectionSVG(layout, view)} name={`${view.projectName}-kesit-AA`} />}
