@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import type { DB, UserRow } from "./db";
-import { claudeCost, entitlement, loadPlans, loadTrial, parsePlans, planSeats, setConfigSource, type Plan } from "./plans";
+import { claudeCost, entitlement, loadAllPlans, loadPackages, loadPlans, loadTrial, packageMs, parsePlans, planSeats, setConfigSource, type Plan } from "./plans";
 import { generateWithClaude, GenerateError, DEFAULT_MODEL, type GenerateRequest } from "../src/shared/generate";
 import { renderWithHiggsfield, testHiggsfield, normalizeHiggsfieldKeys, HiggsfieldAccountError, RENDER_MODELS, type RenderRequest } from "../src/shared/render";
 import { writeRenderPrompt } from "../src/shared/renderprompt";
@@ -131,7 +131,8 @@ export function createCloudApp(o: CloudOptions) {
     };
   };
   const claude = (apiKey: string, maxRetries: number) => o.claudeClient?.(apiKey) ?? new Anthropic({ apiKey, maxRetries });
-  const plans = (): Plan[] => loadPlans();
+  /** Abonelik planları ve tek seferlik paketler (kullanıcının planını bulmak için) */
+  const plans = (): Plan[] => loadAllPlans();
   const jobs = new Map<string, Job>();
   setInterval(() => { const t = Date.now() - 30 * 60_000; for (const [k, j] of jobs) if (j.status !== "running" && j.at < t) jobs.delete(k); }, 60_000).unref();
 
@@ -158,7 +159,8 @@ export function createCloudApp(o: CloudOptions) {
     const e = entitlement(db, u, plans());
     return {
       id: u.id, email: u.email, name: u.name, office: u.office, phone: u.phone, ref: ref(u),
-      status: e.status, plan: e.plan ? { id: e.plan.id, label: e.plan.label } : null,
+      kind: u.kind === "bireysel" ? "bireysel" : "mimar",
+      status: e.status, plan: e.plan ? { id: e.plan.id, label: e.plan.label, ...(e.plan.oneTime ? { oneTime: true } : {}) } : null,
       until: e.until, periodEnd: e.periodEnd, limits: e.limits, used: e.used,
       ...(e.status === "frozen" ? { frozenAt: e.frozenAt, frozenLeft: e.frozenLeft } : {}),
       ...(billing ? { billing: billing.view(u) } : {}),
@@ -192,7 +194,7 @@ export function createCloudApp(o: CloudOptions) {
   // ---------- herkese açık ----------
   app.get("/api/health", (_req, res) => { const c = conf(); res.json({ ok: true, cloud: true, hasKey: Boolean(c.anthropicKey), model: c.model, hasHiggsfield: Boolean(c.higgsfield) }); });
   app.get("/api/public/config", (_req, res) => {
-    res.json({ plans: plans(), trial: loadTrial(), payment: conf().payment, renderModels: RENDER_MODELS.map((m) => ({ id: m.id, label: m.label, note: m.note })) });
+    res.json({ plans: loadPlans(), packages: loadPackages(), trial: loadTrial(), payment: conf().payment, renderModels: RENDER_MODELS.map((m) => ({ id: m.id, label: m.label, note: m.note })) });
   });
 
   // ---------- hesap ----------
@@ -208,8 +210,9 @@ export function createCloudApp(o: CloudOptions) {
     if (db.prepare("SELECT id FROM users WHERE email=?").get(email)) { res.status(409).json({ error: "Bu e-posta ile zaten bir hesap var. Giriş yapın." }); return; }
     const now = Date.now();
     const trial = loadTrial();
-    const r = db.prepare("INSERT INTO users (email,pass_hash,name,office,phone,created_at,trial_until,signup_ip) VALUES (?,?,?,?,?,?,?,?)")
-      .run(email, hashPassword(pw), String(b.name ?? "").trim().slice(0, 120), String(b.office ?? "").trim().slice(0, 160), String(b.phone ?? "").trim().slice(0, 40), now, now + trial.days * DAY, req.ip ?? "");
+    const kind = b.kind === "bireysel" ? "bireysel" : "mimar";
+    const r = db.prepare("INSERT INTO users (email,pass_hash,name,office,phone,created_at,trial_until,signup_ip,kind) VALUES (?,?,?,?,?,?,?,?,?)")
+      .run(email, hashPassword(pw), String(b.name ?? "").trim().slice(0, 120), kind === "bireysel" ? "" : String(b.office ?? "").trim().slice(0, 160), String(b.phone ?? "").trim().slice(0, 40), now, now + trial.days * DAY, req.ip ?? "", kind);
     const u = getUser(Number(r.lastInsertRowid))!;
     res.json({ token: newSession(u, String(b.device ?? req.get("user-agent") ?? "")), me: me(u) });
   });
@@ -265,7 +268,7 @@ export function createCloudApp(o: CloudOptions) {
   mountTeam(app, { db, auth, seats: (u) => { const e = entitlement(db, u, plans()); return planSeats(e.status, e.plan); } });
 
   // ---------- işler (üretim ve render) ----------
-  const quotaError = (u: UserRow, kind: "generate" | "render", need = 1) => {
+  const quotaError = (u: UserRow, kind: "generate" | "render", need = 1, newProject = false) => {
     const e = entitlement(db, u, plans());
     const running = [...jobs.values()].filter((j) => j.userId === u.id && j.status === "running");
     if (running.some((j) => j.kind === kind || (kind === "render" && j.kind === "render_video"))) return { status: 409, error: kind === "generate" ? "Zaten devam eden bir üretiminiz var. Bitmesini bekleyin ya da durdurun." : "Zaten devam eden bir render var." };
@@ -276,9 +279,16 @@ export function createCloudApp(o: CloudOptions) {
       return { status: 402, code: "quota", error: `Render'lı tanıtım videosu ${need} render hakkı kullanır; bu dönem ${e.limits[kind] - e.used[kind]} hakkınız kaldı. Render'sız tanıtım videosunu her zaman ücretsiz çekebilirsiniz.` };
     if (e.used[kind] >= e.limits[kind]) {
       const what = kind === "generate" ? "üretim" : "render";
+      if (e.plan?.oneTime) return { status: 402, code: "quota", error: `Paketinizdeki ${e.limits[kind]} ${kind === "generate" ? "tasarım / revize" : "render"} hakkını kullandınız. Ek hak için yeni bir paket alabilir ya da bizimle iletişime geçebilirsiniz.` };
       return { status: 402, code: "quota", error: e.status === "trial"
         ? `Deneme sürümündeki ${e.limits[kind]} ${what} hakkınızı kullandınız. Devam etmek için abone olun.`
         : `Bu dönemki ${e.limits[kind]} ${what} hakkınız doldu (${new Date(e.periodEnd).toLocaleDateString("tr-TR")} tarihinde yenilenir). Daha yüksek bir plana geçebilirsiniz.` };
+    }
+    // Tek seferlik paket tek ev içindir: yeni proje sayısı sınırlı, gerisi aynı projenin revizesi
+    if (kind === "generate" && newProject && e.status === "active" && e.plan?.oneTime) {
+      const max = Number.isFinite(Number(e.plan.newProjects)) && Number(e.plan.newProjects) >= 1 ? Math.floor(Number(e.plan.newProjects)) : 2;
+      const started = (db.prepare("SELECT COUNT(*) AS n FROM usage WHERE user_id=? AND kind='generate' AND ok=1 AND detail='yeni' AND at>=?").get(u.id, e.periodStart) as { n: number }).n;
+      if (started >= max) return { status: 402, code: "package_projects", error: `Paketiniz tek ev içindir; ${max} kez yeni proje başlattınız. Kalan ${e.limits.generate - e.used.generate} hakkınızla mevcut projenizi revize edebilirsiniz (projeyi açıp notlarla güncelleyin ya da düzeltme isteyin).` };
     }
     return null;
   };
@@ -310,9 +320,9 @@ export function createCloudApp(o: CloudOptions) {
 
   app.post("/api/jobs/generate", auth, (req, res) => {
     const u = (req as Authed).user;
-    const q = quotaError(u, "generate");
-    if (q) { res.status(q.status).json(q); return; }
     const body = (req.body ?? {}) as GenerateRequest;
+    const q = quotaError(u, "generate", 1, !body.task && !body.revision && !body.previous);
+    if (q) { res.status(q.status).json(q); return; }
     const c = conf();
     if (!c.anthropicKey) { res.status(503).json({ error: "Proje üretimi şu an kapalı. Bizimle iletişime geçin." }); return; }
     const model = c.model;
@@ -377,8 +387,11 @@ export function createCloudApp(o: CloudOptions) {
   const videoCredits = () => { const n = Number(settings.get("VIDEO_RENDER_CREDITS")); return Number.isFinite(n) && n >= 1 ? Math.round(n) : 10; };
   /** Render'lı video yalnız seçili planlarda (denemede kapalı) */
   const videoPlanIds = () => (settings.get("VIDEO_PLANS") || "profesyonel,ofis").split(",").map((x) => x.trim()).filter(Boolean);
-  const videoPlanOk = (u: UserRow) => { const e = entitlement(db, u, plans()); return e.status === "active" && !!e.plan && videoPlanIds().includes(e.plan.id); };
-  const videoPlanNames = () => videoPlanIds().map((id) => plans().find((p) => p.id === id)?.label ?? id).join(" ve ");
+  const videoPlanOk = (u: UserRow) => { const e = entitlement(db, u, plans()); return e.status === "active" && !!e.plan && (videoPlanIds().includes(e.plan.id) || Boolean(e.plan.video)); };
+  const videoPlanNames = () => {
+    const names = [...videoPlanIds().map((id) => plans().find((p) => p.id === id)?.label ?? id), ...loadPackages().filter((p) => p.video && !videoPlanIds().includes(p.id)).map((p) => p.label)];
+    return names.length > 1 ? `${names.slice(0, -1).join(", ")} ve ${names[names.length - 1]}` : names.join("");
+  };
   app.get("/api/render-video", auth, (req, res) => {
     const u = (req as Authed).user;
     const e = entitlement(db, u, plans());
@@ -581,7 +594,7 @@ export function createCloudApp(o: CloudOptions) {
   // ---------- ayarlar (API anahtarları, ödeme bilgileri, deneme, planlar) ----------
   const settingsView = () => {
     const c = conf();
-    return { items: settings.view(), plans: plans(), trial: loadTrial(), model: c.model, hasClaude: Boolean(c.anthropicKey), hasHiggsfield: Boolean(c.higgsfield), hasPlaces: Boolean(settings.get("GOOGLE_PLACES_API_KEY")), hasStt: Boolean(settings.get("GROQ_API_KEY") || settings.get("OPENAI_API_KEY")), sttAlert, renderAlert, adminUser: adminCreds()?.user ?? "", tokenLogin: Boolean(adminToken()),
+    return { items: settings.view(), plans: loadPlans(), packages: loadPackages(), trial: loadTrial(), model: c.model, hasClaude: Boolean(c.anthropicKey), hasHiggsfield: Boolean(c.higgsfield), hasPlaces: Boolean(settings.get("GOOGLE_PLACES_API_KEY")), hasStt: Boolean(settings.get("GROQ_API_KEY") || settings.get("OPENAI_API_KEY")), sttAlert, renderAlert, adminUser: adminCreds()?.user ?? "", tokenLogin: Boolean(adminToken()),
       card: billing ? { enabled: billing.enabled(), alert: billing.alert(), planRefs: billing.planRefs() } : null };
   };
   app.get("/api/admin/settings", admin, (_req, res) => { res.json(settingsView()); });
@@ -607,6 +620,12 @@ export function createCloudApp(o: CloudOptions) {
       if (typeof v === "string" && v && !(Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 1000)) { res.status(400).json({ error: "Deneme değerleri 0-1000 arası tam sayı olmalı." }); return; }
     }
     if (typeof patch.PLANS_JSON === "string" && patch.PLANS_JSON && !parsePlans(patch.PLANS_JSON)) { res.status(400).json({ error: "Plan listesi geçersiz: her planın kimliği, adı, fiyatı, üretim ve render hakkı olmalı." }); return; }
+    if (typeof patch.PACKAGES_JSON === "string" && patch.PACKAGES_JSON && patch.PACKAGES_JSON !== "[]" && !parsePlans(patch.PACKAGES_JSON)) { res.status(400).json({ error: "Paket listesi geçersiz: her paketin kimliği, adı, fiyatı, üretim ve render hakkı olmalı." }); return; }
+    {
+      const subIds = (parsePlans(typeof patch.PLANS_JSON === "string" && patch.PLANS_JSON ? patch.PLANS_JSON : "null") ?? loadPlans()).map((p) => p.id);
+      const pkgIds = (typeof patch.PACKAGES_JSON === "string" && patch.PACKAGES_JSON ? parsePlans(patch.PACKAGES_JSON) ?? [] : loadPackages()).map((p) => p.id);
+      if (pkgIds.some((id) => subIds.includes(id))) { res.status(400).json({ error: "Paket kimliği bir abonelik planıyla aynı olamaz." }); return; }
+    }
     if (typeof patch.ANTHROPIC_API_KEY === "string" && patch.ANTHROPIC_API_KEY && !/^sk-ant-/.test(patch.ANTHROPIC_API_KEY)) { res.status(400).json({ error: "Claude API anahtarı \"sk-ant-\" ile başlamalı." }); return; }
     settings.set(patch);
     res.json(settingsView());
@@ -680,7 +699,7 @@ export function createCloudApp(o: CloudOptions) {
   const adminUser = (u: UserRow) => {
     const e = entitlement(db, u, plans());
     const cost = db.prepare("SELECT COALESCE(SUM(cost_usd),0) AS c FROM usage WHERE user_id=? AND at>=?").get(u.id, e.periodStart) as { c: number };
-    return { ...me(u), createdAt: u.created_at, lastSeen: u.last_seen, disabled: Boolean(u.disabled), frozenNote: u.frozen_note, note: u.note, planId: u.plan, planStart: u.plan_start, planUntil: u.plan_until, trialUntil: u.trial_until, periodCostUsd: cost.c };
+    return { ...me(u), createdAt: u.created_at, lastSeen: u.last_seen, disabled: Boolean(u.disabled), frozenNote: u.frozen_note, note: u.note, kind: u.kind === "bireysel" ? "bireysel" : "mimar", planId: u.plan, planStart: u.plan_start, planUntil: u.plan_until, trialUntil: u.trial_until, periodCostUsd: cost.c };
   };
 
   app.get("/api/admin/stats", admin, (_req, res) => {
@@ -748,6 +767,15 @@ export function createCloudApp(o: CloudOptions) {
     // Ödeme gelince dondurulmuş üyelik de açılır (kalan süre korunarak)
     if (u.frozen_at) { unfreeze(u); Object.assign(u, getUser(u.id)); }
     const now = Date.now();
+    if (plan.oneTime) {
+      // Tek seferlik paket: bugünden başlar, haklar sıfırdan verilir (önceki paket ya da abonelik yerine geçer)
+      const until = now + packageMs(plan);
+      db.prepare("UPDATE users SET plan=?, plan_start=?, plan_until=? WHERE id=?").run(plan.id, now, until, u.id);
+      const amount = Number(req.body?.amount ?? plan.priceTry);
+      db.prepare("INSERT INTO payments (user_id,at,plan,months,amount_try,until,note) VALUES (?,?,?,?,?,?,?)").run(u.id, now, plan.id, 0, Number.isFinite(amount) ? amount : 0, until, String(req.body?.note ?? "").slice(0, 300) || "Tek seferlik paket (havale)");
+      res.json(adminUser(getUser(u.id)!));
+      return;
+    }
     // Süresi bitmemiş abonelik uzatılır; plan değişirse dönem şimdi başlar
     const continuing = u.plan_until && u.plan_until > now;
     const base = continuing ? u.plan_until! : now;
@@ -768,6 +796,7 @@ export function createCloudApp(o: CloudOptions) {
       if (b.disabled) db.prepare("DELETE FROM sessions WHERE user_id=?").run(u.id);
     }
     if (b.note != null) db.prepare("UPDATE users SET note=? WHERE id=?").run(String(b.note).slice(0, 1000), u.id);
+    if (b.kind === "bireysel" || b.kind === "mimar") db.prepare("UPDATE users SET kind=? WHERE id=?").run(b.kind, u.id);
     if (b.trialDays != null) db.prepare("UPDATE users SET trial_until=? WHERE id=?").run(Date.now() + Number(b.trialDays) * DAY, u.id);
     if (b.freeze === true && !u.frozen_at) {
       db.prepare("UPDATE users SET frozen_at=?, frozen_note=? WHERE id=?").run(Date.now(), String(b.freezeNote ?? "").slice(0, 300), u.id);

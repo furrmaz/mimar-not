@@ -113,6 +113,28 @@ export function iyzicoClient(keys: IyzicoKeys, f: typeof fetch = fetch, baseOver
     },
     cancel: (ref: string) => call("POST", `/v2/subscription/subscriptions/${encodeURIComponent(ref)}/cancel`, { subscriptionReferenceCode: ref }),
     retry: (orderRef: string) => call("POST", "/v2/subscription/operation/retry", { referenceCode: orderRef }),
+    /**
+     * Tek seferlik ödeme formu (Ödeme Formu / Checkout Form; abonelik eklentisi gerekmez).
+     * Bireysel pakette kullanılır: kart bir kez çekilir, saklanmaz.
+     */
+    initPayment: (a: { price: number; callbackUrl: string; conversationId: string; basketId: string; item: { id: string; name: string }; buyer: IyzicoCustomer & { id: string; ip: string } }) => {
+      const price = a.price.toFixed(2);
+      const addr = a.buyer.billingAddress;
+      return call<{ token: string; checkoutFormContent: string; paymentPageUrl?: string; tokenExpireTime?: number }>("POST", "/payment/iyzipos/checkoutform/initialize/auth/ecom", {
+        locale: "tr", conversationId: a.conversationId, price, paidPrice: price, currency: "TRY", basketId: a.basketId, paymentGroup: "PRODUCT",
+        callbackUrl: a.callbackUrl, enabledInstallments: [1, 2, 3, 6],
+        buyer: {
+          id: a.buyer.id, name: a.buyer.name, surname: a.buyer.surname, gsmNumber: a.buyer.gsmNumber, email: a.buyer.email, identityNumber: a.buyer.identityNumber,
+          registrationAddress: addr.address, city: addr.city, country: addr.country, ip: a.buyer.ip,
+        },
+        billingAddress: { contactName: addr.contactName, city: addr.city, country: addr.country, address: addr.address },
+        shippingAddress: { contactName: addr.contactName, city: addr.city, country: addr.country, address: addr.address },
+        basketItems: [{ id: a.item.id, name: a.item.name, category1: "Yazılım hizmeti", itemType: "VIRTUAL", price }],
+      });
+    },
+    /** Ödeme formunun sonucu (belirteci biz saklarız; dönüşte gelen değere güvenilmez) */
+    paymentResult: (token: string, conversationId?: string) =>
+      call<{ paymentStatus?: string; paymentId?: string; paidPrice?: number | string; price?: number | string; basketId?: string; fraudStatus?: number; conversationId?: string }>("POST", "/payment/iyzipos/checkoutform/auth/ecom/detail", { locale: "tr", token, conversationId }),
     /** Kart değiştirme formu */
     cardUpdate: (a: { customerReferenceCode: string; subscriptionReferenceCode?: string; callbackUrl: string; conversationId: string }) =>
       call<{ token: string; checkoutFormContent: string }>("POST", "/v2/subscription/card-update/checkoutform/initialize", { locale: "tr", ...a }),

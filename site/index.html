@@ -30,6 +30,7 @@
     <a href="#render">Render</a>
     <a href="#ozellikler">Özellikler</a>
     <a href="#fiyatlar">Fiyatlar</a>
+    <a href="#ev-sahipleri" id="navOwner">Ev sahipleri</a>
     <a href="#indir">İndir</a>
     <a href="#sss">SSS</a>
   </nav>
@@ -172,6 +173,14 @@
     <p class="muted small center-t">Fiyatlara KDV dahildir. Ödeme havale/EFT ile alınır; dekontu gönderdiğiniz gün aboneliğiniz açılır. 3, 6 ve 12 aylık ödemeler de yapılabilir. Hata veren ya da durdurduğunuz üretimler haktan düşmez.</p>
   </section>
 
+  <section id="ev-sahipleri" class="pricing owners" hidden>
+    <p class="kicker">Ev sahipleri için</p>
+    <h2>Hayalinizdeki evi mimara gitmeden görün</h2>
+    <p class="sub">Evinizi birkaç soruyla anlatın; Planhane planını, 3D modelini, fotogerçekçi görsellerini ve yaklaşık maliyetini çıkarsın. Beğenmediğiniz yeri revize ettirin. Tek ödeme, abonelik yok.</p>
+    <div class="plans" id="packages"></div>
+    <p class="muted small center-t">Fiyatlara KDV dahildir. Kartla tek seferde ya da havale/EFT ile ödenir. Planhane ön tasarım (konsept) hazırlar; ruhsat ve uygulama projesi için yetkili bir mimar gerekir. Çizimlerinizi ona PDF ve DXF olarak verebilirsiniz.</p>
+  </section>
+
   <section id="indir" class="download">
     <p class="kicker">İndir</p>
     <h2>Masaüstünde, sahada, tarayıcıda</h2>
@@ -193,6 +202,8 @@
     <details><summary>Deneme bitince ücret alınır mı?</summary><p>Hayır. Kart bilgisi istemediğimiz için otomatik çekim yoktur. Deneme bittiğinde beğendiyseniz planınızı seçip havale/EFT ile ödersiniz; beğenmediyseniz hiçbir şey yapmanız gerekmez.</p></details>
     <details><summary>Birden çok bilgisayarda kullanabilir miyim?</summary><p>Evet, aynı hesapla giriş yapın. Haklar hesap başınadır. Ofisteki her mimar için ayrı hesap açmanızı öneririz.</p></details>
     <details><summary>Fatura kesiyor musunuz?</summary><p>Evet. Dekontla birlikte firma unvanınızı ve vergi numaranızı iletin.</p></details>
+    <details><summary>Mimar değilim, ev sahibiyim. Kullanabilir miyim?</summary><p>Evet. Hesap açarken "Evimi tasarlatmak istiyorum"u seçin; Planhane size adım adım sorular sorar. Ücretsiz denemeden sonra tek seferlik paketle devam edersiniz: ilk tasarım, revizeler, render ve tanıtım videosu dahildir, aylık ödeme yoktur. Çıkan çizimler ruhsat projesi değildir; mimarınızla konuşurken ne istediğinizi net göstermenizi sağlar.</p></details>
+    <details><summary>Revize hakkı ne demek?</summary><p>Tasarımı gördükten sonra "salonu büyüt", "mutfak bahçeye açılsın" gibi değişiklik istemek ya da notlarınızı değiştirip yeniden çizdirmek bir revizedir. Pakette kaç revize olduğu paket kartında yazar. Hata veren ya da durdurduğunuz denemeler haktan düşmez.</p></details>
     <details><summary>iPhone / Mac sürümü var mı?</summary><p>Tarayıcı sürümü Mac, iPhone ve iPad'de çalışır. Ayrı uygulama şimdilik yok.</p></details>
   </section>
 
@@ -230,6 +241,18 @@
       <ul>${p.features.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
       <a class="btn ${p.highlight ? "primary" : ""}" href="app/">Denemeye başla</a>
     </article>`).join("");
+  const pk = cfg.packages || [];
+  if (pk.length) {
+    document.getElementById("ev-sahipleri").hidden = false;
+    document.getElementById("packages").innerHTML = pk.map((p) => `
+    <article class="plan hl">
+      <span class="tag">Tek ödeme</span>
+      <h3>${esc(p.label)}</h3>
+      <div class="price">${Number(p.priceTry).toLocaleString("tr-TR")} TL<span> · ${esc(p.days || 90)} gün</span></div>
+      <ul>${p.features.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
+      <a class="btn primary" href="app/?hesap=ev">Ücretsiz deneyin</a>
+    </article>`).join("");
+  } else document.getElementById("navOwner")?.remove();
   const t = cfg.trial;
   if (t) {
     document.getElementById("trialText").textContent = `${t.days} gün ücretsiz dene`;

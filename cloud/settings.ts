@@ -40,6 +40,8 @@ export const SETTINGS: SettingDef[] = [
   { key: "COMPANY_NAME" }, { key: "COMPANY_ADDRESS" },
   { key: "TRIAL_DAYS" }, { key: "TRIAL_GENERATE" }, { key: "TRIAL_RENDER" },
   { key: "PLANS_JSON" },
+  // Bireysel müşteriye tek seferlik paketler ("[]": paket satışı kapalı)
+  { key: "PACKAGES_JSON" },
   // Yönetici girişi (panelden parola değiştirilince yazılır; panele gönderilmez)
   { key: "ADMIN_USER" },
   { key: "ADMIN_PASSWORD_HASH", secret: true },

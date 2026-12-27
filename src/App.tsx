@@ -31,6 +31,7 @@ import { PlanEditOverlay } from "./components/PlanEditor";
 import { buildIFC } from "./geometry/ifc";
 import { UpdateButton } from "./components/UpdateButton";
 import { BriefPanel } from "./components/BriefPanel";
+import { HomeWizard } from "./components/HomeWizard";
 import { RevisionBox } from "./components/RevisionBox";
 import { applyBrief, briefForPrompt, dataUrlToImage } from "./brief";
 import { loadOffice, todayTR, type OfficeInfo } from "./office";
@@ -43,7 +44,7 @@ import { BlocksEditor } from "./components/BlocksEditor";
 import { SITE_NOTES, SITE_PROGRAM } from "./sample-site";
 import { RequirementsCard } from "./components/RequirementsCard";
 import { STANDALONE, isNative, loadKeys } from "./platform";
-import { AccountChip, AccountDialog } from "./components/AccountDialog";
+import { AccountChip, AccountDialog, ownerLink } from "./components/AccountDialog";
 import { ShareDialog } from "./components/ShareDialog";
 import { recordLesson } from "./lessons";
 import { costReport, loadCostSettings } from "./geometry/costreport";
@@ -100,7 +101,11 @@ export default function App() {
   const [showVersions, setShowVersions] = useState(false);
   const CLOUD = !DEMO && cloudConfigured();
   const [me, setMe] = useState<Me | null>(() => (signedIn() ? cachedMe() : null));
-  const [account, setAccount] = useState<{ reason?: string } | null>(null);
+  /** Ev sahibi hesabı: notlar ekranı mimar diliyle değil, adım adım sorularla */
+  const owner = me?.kind === "bireysel";
+  const [wizard, setWizard] = useState(false);
+  // Sitedeki "Ev sahipleri" bağlantısından gelen ziyaretçiye hesap penceresi hemen açılır
+  const [account, setAccount] = useState<{ reason?: string } | null>(() => (CLOUD && !signedIn() && ownerLink() ? {} : null));
   useEffect(() => {
     if (!CLOUD) return;
     const off = onAccount(setMe);
@@ -467,8 +472,8 @@ export default function App() {
         )}
         <span className="spacer" />
         <UpdateButton onMessage={setToast} />
-        {CLOUD && <button className="btn ghost small" onClick={() => setShowOffice(true)} title="Müşteriler, tahsilatlar, giderler ve dosyalar">Ofis</button>}
-        {CLOUD && <button className="btn ghost small" onClick={() => setShowTeam(true)} title="Ofisinizdeki mimarlarla ortak projeler ve sürümler">Ekip</button>}
+        {CLOUD && !owner && <button className="btn ghost small" onClick={() => setShowOffice(true)} title="Müşteriler, tahsilatlar, giderler ve dosyalar">Ofis</button>}
+        {CLOUD && !owner && <button className="btn ghost small" onClick={() => setShowTeam(true)} title="Ofisinizdeki mimarlarla ortak projeler ve sürümler">Ekip</button>}
         {CLOUD && <AccountChip me={me} onClick={() => setAccount({})} />}
         {desktop && <button className="btn ghost small" onClick={() => desktop!.openFolder(program?.projectName || project.title)}>Çıktı klasörü</button>}
         <button className="btn ghost small" onClick={() => setShowSettings(true)}>Ayarlar</button>
@@ -487,7 +492,7 @@ export default function App() {
       <div className="layout">
         <aside className="notes">
           <div className="notes-head">
-            <h2>Görüşme notları</h2>
+            <h2>{owner ? "Evinizi anlatın" : "Görüşme notları"}</h2>
             {desktop ? (
               <span className="muted small" title="Windows'un yerleşik sesli yazması, imleç not alanındayken çalışır">Sesle yazmak için <kbd>Win</kbd> + <kbd>H</kbd></span>
             ) : dictation.supported && (
@@ -496,11 +501,17 @@ export default function App() {
               </button>
             )}
           </div>
-          {!DEMO && <MeetingRecorder projectName={program?.projectName || project.title} onAppend={(text) => setProjects((list) => list.map((p) => (p.id === project.id ? { ...p, notes: (p.notes.trimEnd() + text).replace(/^\s+/, ""), updatedAt: Date.now() } : p)))} />}
+          {!DEMO && !owner && <MeetingRecorder projectName={program?.projectName || project.title} onAppend={(text) => setProjects((list) => list.map((p) => (p.id === project.id ? { ...p, notes: (p.notes.trimEnd() + text).replace(/^\s+/, ""), updatedAt: Date.now() } : p)))} />}
+          {owner && (wizard || !project.notes.trim()) && !program && (wizard
+            ? <HomeWizard brief={project.brief ?? {}} onClose={() => setWizard(false)}
+                onApply={(notes, brief) => { update({ notes: (project.notes.trim() ? project.notes.trimEnd() + " " : "") + notes, brief }); setWizard(false); setToast("Cevaplarınız notlara eklendi. İsterseniz düzenleyin, sonra \"Evimi tasarla\"ya basın."); }} />
+            : <button className="btn wizard-open" onClick={() => setWizard(true)}>Soruları adım adım cevapla</button>)}
           <textarea
             value={project.notes + (dictation.interim ? " " + dictation.interim : "")}
             onChange={(e) => update({ notes: e.target.value })}
-            placeholder={"Müşterinin anlattıklarını olduğu gibi yazın ya da sesle dikte edin.\n\nÖr: 2 katlı ev, 3 yatak odası, açık mutfak, bahçeye bakan salon, 400 m² arsa, TAKS 0.30…"}
+            placeholder={owner
+              ? "Hayalinizdeki evi kendi cümlelerinizle yazın ya da sesle anlatın.\n\nÖr: 2 katlı bahçeli bir ev istiyoruz, 3 yatak odası olsun, mutfak salona açılsın, salondan bahçeye çıkılsın, arsamız 500 m²…"
+              : "Müşterinin anlattıklarını olduğu gibi yazın ya da sesle dikte edin.\n\nÖr: 2 katlı ev, 3 yatak odası, açık mutfak, bahçeye bakan salon, 400 m² arsa, TAKS 0.30…"}
           />
           <BriefPanel
             brief={project.brief ?? {}}
@@ -520,7 +531,7 @@ export default function App() {
           )}
           <div className="actions">
             <button className="btn primary" disabled={busy || !canGenerate} onClick={() => run("new")}>
-              {busy ? "Planhane programı çıkarıyor…" : "Proje üret"}
+              {busy ? "Planhane programı çıkarıyor…" : owner ? "Evimi tasarla" : "Proje üret"}
             </button>
             {program && (
               <button className="btn" disabled={busy || !canGenerate} onClick={() => run("update")} title="Mevcut programı koruyarak notlardaki değişiklikleri uygula">
@@ -559,8 +570,10 @@ export default function App() {
         <main className="workspace">
           {!view || !layout ? (
             <div className="empty">
-              <h1>Görüşme notundan çizim setine, tek tuşla.</h1>
-              <p>Soldaki alana müşterinin isteklerini yazın ya da sesle dikte edin, sonra <b>Proje üret</b>'e basın.</p>
+              <h1>{owner ? "Hayalinizdeki ev, birkaç dakikada." : "Görüşme notundan çizim setine, tek tuşla."}</h1>
+              <p>{owner
+                ? <>Soldaki soruları cevaplayın ya da evinizi kendi cümlelerinizle anlatın, sonra <b>Evimi tasarla</b>'ya basın. Beğenmediğiniz yeri revize hakkınızla değiştirebilirsiniz.</>
+                : <>Soldaki alana müşterinin isteklerini yazın ya da sesle dikte edin, sonra <b>Proje üret</b>'e basın.</>}</p>
               <ol>
                 <li>Planhane notlardan mekân listesi, alanlar, kat dağılımı, imar değerleri, varsayımlar ve müşteriye sorulacak soruları çıkarır.</li>
                 <li>Uygulama bu programdan ölçülü kat planlarını, A-A kesitini, dört cepheyi ve 3D modeli üretir.</li>

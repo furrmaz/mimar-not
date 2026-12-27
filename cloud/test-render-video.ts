@@ -59,7 +59,7 @@ const shot = (id: string, inside = false, ambience = "gunduz") => ({ id, dur: id
   await call("/api/admin/settings", { admin: true, body: { values: { TRIAL_RENDER: "12", VIDEO_RENDER_CREDITS: "10" } } });
   const tok = (await call("/api/auth/register", { body: { email: "v@test.com", password: "parola1234", acceptTerms: true } })).j.token as string;
   let info = (await call("/api/render-video", { tok })).j;
-  ok(info.planOk === false && /Profesyonel ve Ofis/.test(info.plans), "denemede kapalı, hangi planlarda olduğu söylenir");
+  ok(info.planOk === false && /Profesyonel, Ofis ve Ev Tasarım Paketi/.test(info.plans), "denemede kapalı, hangi planlarda olduğu söylenir");
   const denied = await call("/api/jobs/render-video", { tok, body: { program: SAMPLE_PROGRAM, aspect: "9:16", shots: [shot("giris")] } });
   ok(denied.s === 403 && denied.j.code === "plan" && posts.length === 0, "deneme kullanıcısı başlatamaz, ücret doğmaz");
   await call("/api/admin/settings", { admin: true, body: { values: { VIDEO_PLANS: "profesyonel,ofis" } } });

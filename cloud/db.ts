@@ -25,6 +25,8 @@ export interface UserRow {
   last_seen: number | null;
   /** Fatura bilgisi (JSON, kartla ödemede girilir; billing.ts) */
   billing?: string;
+  /** Hesap türü: 'mimar' (ofis, abonelik) ya da 'bireysel' (ev sahibi, tek seferlik paket) */
+  kind?: string;
 }
 
 export type DB = DatabaseSync;
@@ -87,6 +89,7 @@ export function openDB(dir: string): DB {
   // Eski veritabanlarına sonradan eklenen sütunlar
   const cols = new Set((db.prepare("PRAGMA table_info(users)").all() as { name: string }[]).map((c) => c.name));
   if (!cols.has("frozen_at")) db.exec("ALTER TABLE users ADD COLUMN frozen_at INTEGER");
+  if (!cols.has("kind")) db.exec("ALTER TABLE users ADD COLUMN kind TEXT NOT NULL DEFAULT 'mimar'");
   if (!cols.has("frozen_note")) db.exec("ALTER TABLE users ADD COLUMN frozen_note TEXT NOT NULL DEFAULT ''");
   return db;
 }
