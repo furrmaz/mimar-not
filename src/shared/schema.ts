@@ -212,6 +212,9 @@ export interface DesignOptions {
   frontDepth?: number;
   /** "<kat>-<bant>" → sütun sınırlarının x koordinatları */
   cols?: Record<string, number[]>;
+  /** Plan aramasının seçtiği iç ayarlar (tek bant, döndürme, oda taşımaları...): mimar sütun / bant düzenlediğinde
+   *  aynı plan üzerinden devam edilsin diye saklanır */
+  planKnobs?: { single?: boolean; rotate?: boolean; noEnd?: boolean; shareBias?: number; moves?: Record<number, string[]>; flipBands?: Record<number, ("front" | "back")[]> };
   /** Mimarın seçtiği kütle biçimi (programdakini geçersiz kılar) */
   massing?: Massing;
   /** Arsa eğimi (%), sokaktan arkaya: artı yükselir, eksi alçalır (programdakini geçersiz kılar) */

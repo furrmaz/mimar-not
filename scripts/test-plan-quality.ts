@@ -77,9 +77,21 @@ if (isMain) {
   }
   const N = Number(process.env.N ?? 80);
   let wetUp = 0, unstacked = 0, wcs = 0, farWc = 0;
+  // oturum sınıfları: sığ (D < 8 m), dar (W < 6.5 m), derin (D > 14 m)
+  const cls: Record<string, { rooms: number; bad: number }> = { sig: { rooms: 0, bad: 0 }, dar: { rooms: 0, bad: 0 }, derin: { rooms: 0, bad: 0 } };
+  let entOk = 0, rotated = 0, single = 0;
   for (let i = 0; i < N; i++) for (const v of VARIANTS) {
     const L = buildLayout(randomHouse(i), { variant: v.id });
-    add(planQuality(L));
+    const q = planQuality(L);
+    add(q);
+    const k = L.D < 8 ? "sig" : L.W < 6.5 ? "dar" : L.D > 14 ? "derin" : null;
+    if (k) { cls[k].rooms += q.rooms; cls[k].bad += new Set([...q.strips, ...q.narrowBeds]).size; }
+    if (L.knobs?.rotate) rotated++;
+    if (L.knobs?.single) single++;
+    if (L.knobs?.rotate || L.knobs?.single) {
+      const g = L.floors.find((f) => f.level === 0)!;
+      if (g.openings.some((o) => o.kind === "entrance" && o.orient === "h" && Math.abs(o.line) < 0.01)) entOk++;
+    }
     wetUp += L.floors.slice(1).reduce((s, f) => s + f.rooms.filter((r) => ["banyo", "wc", "camasir"].includes(r.type)).length, 0);
     unstacked += unstackedWet(L).length;
     for (const p of mepPlan(L).pipes) if (p.kind === "atik" && p.dia >= 100) { wcs++; if (p.pts.slice(1).reduce((s, q, k) => s + Math.abs(q[0] - p.pts[k][0]) + Math.abs(q[1] - p.pts[k][1]), 0) > 3.5) farWc++; }
@@ -87,7 +99,20 @@ if (isMain) {
   const pct = (n: number) => `${n} (${((n / tot.rooms) * 100).toFixed(1)}%)`;
   console.log(`\n${tot.rooms} mahal: şerit yaşama mahali ${pct(tot.strips)}, dar yatak odası ${pct(tot.narrowBeds)}, şerit antre ${pct(tot.antre)}, şerit ıslak/servis ${pct(tot.smallStrips)}, masasız yemek ${tot.noTable}`);
   console.log(`üst katta alttaki ıslak hacmin üstüne gelmeyen ıslak hacim ${unstacked}/${wetUp} (${((unstacked / wetUp) * 100).toFixed(1)}%), kolona 3,5 m'den uzak klozet ${farWc}/${wcs}`);
+  const cp = (k: string) => `${cls[k].bad}/${cls[k].rooms} (${((cls[k].bad / Math.max(1, cls[k].rooms)) * 100).toFixed(1)}%)`;
+  console.log(`şerit / dar oda — sığ oturum ${cp("sig")}, dar oturum ${cp("dar")}, derin oturum ${cp("derin")}; tek bant ${single}, döndürülmüş ${rotated} plan`);
   if (!process.env.NOASSERT) {
+    ok(cls.sig.bad / cls.sig.rooms < 0.08, `Sığ oturumda (D < 8 m) şerit / dar oda < %8 (önce %11.4) (${cp("sig")})`);
+    ok(cls.derin.bad / cls.derin.rooms < 0.03, `Derin oturumda (D > 14 m) şerit / dar oda < %3 (önce %11.0) (${cp("derin")})`);
+    ok(cls.dar.bad / Math.max(1, cls.dar.rooms) < 0.05, `Dar oturumda (W < 6.5 m) şerit / dar oda < %5 (${cp("dar")})`);
+    {
+      // mimar sütun sınırını sürükleyince plan aramasının seçtiği düzen (tek bant / döndürme / taşımalar) korunur
+      const p = randomHouse(25), L0 = buildLayout(p);
+      const c = L0.floors[0].cols.find((x) => x.xs.length);
+      const L1 = c ? buildLayout(p, { cols: { [c.key]: c.xs.map((x, k) => (k === 0 ? x + 0.2 : x)) }, planKnobs: L0.knobs }) : L0;
+      ok(!!L0.knobs?.single && JSON.stringify(L1.knobs) === JSON.stringify(L0.knobs) && L1.floors[0].rooms.length === L0.floors[0].rooms.length, "Elle düzenlemede seçilen plan düzeni korunuyor");
+    }
+    ok(entOk === rotated + single, `Tek bant / döndürülmüş planlarda giriş sokak cephesinde (${entOk}/${rotated + single})`);
     const villa = planQuality(buildLayout(SAMPLES[3].program));
     ok(!villa.strips.some((s) => s.includes("1. Kat")), "Villa 1. kat: çocuk odaları şerit değil");
     ok(!villa.antre.length, "Villa: antre şerit değil");
