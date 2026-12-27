@@ -7,6 +7,7 @@ import { zoningCheck } from "../geometry/zoning";
 import { CostPanel } from "./CostPanel";
 import type { CostBlock } from "../geometry/costreport";
 import { structurePlan, structureSVG } from "../geometry/structure";
+import { saveOutput } from "../store";
 
 const m2 = (v: number) => v.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
@@ -60,7 +61,8 @@ export function AreasPanel({ program, layout, onPrintCost }: { program: Program;
         <div className="muted small">Net alan duvar akslarından ölçülen mahal alanlarının toplamıdır (hol ve merdiven dahil). Brüt alan dış duvar dış yüzünden ölçülür. {multi ? "" : "Müşterinin istediği toplam: "}{multi ? "" : m2(program.floors.reduce((s, f) => s + f.rooms.reduce((t, r) => t + r.area, 0), 0)) + " m² net."}</div>
       </section>
 
-      <CostPanel blocks={costBlocks} title={multi ? `${program.blocks!.length} blok, site toplamı` : undefined} onPrint={onPrintCost} />
+      <CostPanel blocks={costBlocks} title={multi ? `${program.blocks!.length} blok, site toplamı` : undefined} onPrint={onPrintCost}
+        onExcel={async (s) => { const { metrajWorkbook } = await import("../geometry/metrajxlsx"); await saveOutput(`${program.projectName}-metraj`, "xlsx", metrajWorkbook(program, layout, costBlocks, s)); }} />
 
       <section className="card">
         <h3>Taşıyıcı sistem ön önerisi</h3>

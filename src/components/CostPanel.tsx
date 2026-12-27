@@ -5,7 +5,7 @@ import { MINISTRY_2026, QUALITY, costBarsSVG, costReport, loadCostSettings, save
 const m2 = (v: number) => v.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 /** Alanlar & Maliyet sekmesi: kalite, genel gider, birim fiyatlar, Bakanlık karşılaştırması ve müşteri raporu. */
-export function CostPanel({ blocks, title, onPrint, onChange }: { blocks: CostBlock[]; title?: string; onPrint?: () => void; onChange?: (s: CostSettings) => void }) {
+export function CostPanel({ blocks, title, onPrint, onChange, onExcel }: { blocks: CostBlock[]; title?: string; onPrint?: () => void; onChange?: (s: CostSettings) => void; onExcel?: (s: CostSettings) => void }) {
   const [s, setS] = useState<CostSettings>(loadCostSettings);
   const [bump, setBump] = useState(10);
   const set = (next: CostSettings) => { setS(next); saveCostSettings(next); onChange?.(next); };
@@ -17,6 +17,7 @@ export function CostPanel({ blocks, title, onPrint, onChange }: { blocks: CostBl
       <section className="card cost-card">
         <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
           <h3 style={{ margin: 0 }}>Yaklaşık yapım maliyeti{title ? ` · ${title}` : ""}</h3>
+          {onExcel && <button className="btn small" onClick={() => onExcel(s)} title="Metraj ve keşif (formüllü), mahal ve doğrama listesi, alan tabloları, ısı yalıtımı: Excel'de birim fiyatları değiştirebilirsiniz">Excel metraj (.xlsx)</button>}
           {onPrint && <button className="btn small primary" onClick={onPrint} title="Müşteriye verilecek maliyet raporu: özet, grafik, iş kalemleri, varsayımlar">Müşteri maliyet raporu (PDF)</button>}
         </div>
         <div className="row" style={{ flexWrap: "wrap", gap: 14, marginTop: 10 }}>

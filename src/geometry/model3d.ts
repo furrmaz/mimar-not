@@ -17,7 +17,7 @@ import { mepPlan } from "./mep";
 import { SMART_COLORS, smartMarkers, type SmartMarker } from "./smarthome";
 
 /** 3D katmanları: ayrık görünümde ve katman listesinde tek tek açılıp kapanır */
-export type LayerId = "tasiyici" | "doseme" | "duvar" | "mobilya" | "tesisat" | "akilli" | "cati" | "cevre";
+export type LayerId = "tasiyici" | "doseme" | "duvar" | "mobilya" | "tesisat" | "akilli" | "cati" | "cevre" | "imar";
 export const LAYERS: { id: LayerId; label: string; color: string; on: boolean }[] = [
   { id: "cati", label: "Çatı", color: "#7b4a36", on: true },
   { id: "duvar", label: "Duvar ve doğrama", color: "#d9cfbd", on: true },
@@ -27,7 +27,39 @@ export const LAYERS: { id: LayerId; label: string; color: string; on: boolean }[
   { id: "mobilya", label: "Mobilya", color: "#b08a63", on: true },
   { id: "doseme", label: "Döşeme ve merdiven", color: "#bdb7ad", on: true },
   { id: "cevre", label: "Arsa ve peyzaj", color: "#9bbf7a", on: true },
+  { id: "imar", label: "İmar zarfı ve parsel sınırı", color: "#c0392b", on: false },
 ];
+
+/** İmar zarfı: yapı yaklaşma sınırı poligonu Hmax'a kadar yarı saydam prizma; parsel sınırı ve bahçe mesafesi çizgisi.
+ *  Koordinatlar binanın yerel eksenindedir (x = arsa x − ox, z = arsa y − oy). top: zarfın üst kotu (±0.00'a göre). */
+export function zoningEnvelope3D(parcel: { x: number; y: number }[], envelope: { x: number; y: number }[], ox: number, oy: number, base: number, top: number): THREE.Group {
+  const g = new THREE.Group();
+  g.name = "İmar zarfı";
+  g.userData.layer = "imar";
+  const loop = (pts: { x: number; y: number }[], y: number, color: number) => {
+    const geo = new THREE.BufferGeometry().setFromPoints([...pts, pts[0]].map((q) => new THREE.Vector3(q.x - ox, y, q.y - oy)));
+    const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color }));
+    l.userData.layer = "imar";
+    return l;
+  };
+  if (parcel.length >= 3) g.add(loop(parcel, base + 0.06, 0x222222));
+  if (envelope.length >= 3 && top > base) {
+    // Shape düzlemi (x, -z): ExtrudeGeometry +z yönünde uzatır, sonra x ekseni etrafında çevrilir
+    const shape = new THREE.Shape(envelope.map((q) => new THREE.Vector2(q.x - ox, -(q.y - oy))));
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: top - base, bevelEnabled: false });
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(0, base, 0);
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xc0392b, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide }));
+    m.name = "Yapı yaklaşma sınırı (Hmax)";
+    m.userData.layer = "imar";
+    m.renderOrder = 5;
+    g.add(m);
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xc0392b, transparent: true, opacity: 0.7 }));
+    edges.userData.layer = "imar";
+    g.add(edges);
+  }
+  return g;
+}
 export const defaultLayers = (): Record<LayerId, boolean> => Object.fromEntries(LAYERS.map((l) => [l.id, l.on])) as Record<LayerId, boolean>;
 
 /** Hücreleri dış kenarlarında yarım duvar kalınlığı kadar genişletir (döşeme duvar dış yüzüne kadar). */

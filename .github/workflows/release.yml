@@ -68,6 +68,8 @@ jobs:
         run: npm run test:plan
       - name: Ruhsat denetimi ve ruhsat seti (yönetmelik profili, kapı, EKSİK, EK-4 DXF, IFC)
         run: npm run test:permit
+      - name: Ruhsat 2. paket testleri (parsel, kot, çatı, TS 825, Excel, PDF/A)
+        run: npm run test:ruhsat2
       - name: Maliyet raporu, akıllı ev işaretleri, sürüm karşılaştırması
         run: npm run test:cost
       - name: 20 gerçekçi görüşme notu baştan sona (plan, denetim, yönetmelik, DXF, 3D)

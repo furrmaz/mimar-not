@@ -3,6 +3,8 @@
 import type { BuildingLayout, PlacedRoom } from "./layout";
 import type { Program } from "../shared/schema";
 import { zoningCheck } from "./zoning";
+import { roofInfo } from "./roofplan";
+import { energyCheck, U_TARGET } from "./energy";
 import { roomChecks } from "./roomcheck";
 import { interiorChecks } from "./interior";
 import { furnishFloor } from "./furniture";
@@ -14,7 +16,7 @@ import { permitChecks, regulationOf, type RegulationProfile } from "./permit";
 /** hata: yönetmeliğe ya da plana aykırı; uyari: düzeltilmesi gereken; oneri: iyi uygulama, sayılmaz;
  *  eksik: denetim için gereken bilgi (imar durumu, künye) girilmemiş, kontrol yapılmadı */
 export type AuditSeverity = "hata" | "uyari" | "oneri" | "eksik";
-export type AuditCategory = "İmar" | "Yönetmelik" | "Asgari ölçü" | "Kapı ve korkuluk" | "Gün ışığı" | "Merdiven" | "İç mekân" | "Tesisat" | "Müşteri isteği";
+export type AuditCategory = "İmar" | "Yönetmelik" | "Asgari ölçü" | "Kapı ve korkuluk" | "Çatı ve enerji" | "Gün ışığı" | "Merdiven" | "İç mekân" | "Tesisat" | "Müşteri isteği";
 export interface AuditItem {
   id: string;
   severity: AuditSeverity;
@@ -31,7 +33,7 @@ export interface AuditItem {
 }
 export interface AuditResult { items: AuditItem[]; open: number; errors: number; warnings: number; tips: number; missing: number; passed: number; facts?: RegFacts; profile: RegulationProfile }
 
-export const CATEGORIES: AuditCategory[] = ["İmar", "Yönetmelik", "Asgari ölçü", "Kapı ve korkuluk", "Merdiven", "Gün ışığı", "Tesisat", "İç mekân", "Müşteri isteği"];
+export const CATEGORIES: AuditCategory[] = ["İmar", "Yönetmelik", "Asgari ölçü", "Kapı ve korkuluk", "Çatı ve enerji", "Merdiven", "Gün ışığı", "Tesisat", "İç mekân", "Müşteri isteği"];
 
 const HABITABLE: PlacedRoom["type"][] = ["salon", "yemek", "ebeveyn", "yatak", "cocuk", "misafir", "calisma", "mutfak"];
 const f2 = (v: number) => v.toFixed(2).replace(".", ",");
@@ -49,6 +51,7 @@ export function projectAudit(program: Program, L: BuildingLayout, extraRequireme
     for (const c of z.checks) {
       if (c.ok === false) add({ severity: "hata", category: "İmar", rule: "imar", ref: c.ref ?? "İmar durumu", text: `${c.label}: ${c.value} (sınır ${c.limit})${c.note ? `. ${c.note}` : ""}` });
       else if (c.ok) passed++;
+      else if (c.ok === null && c.note && c.ref?.includes("md.")) add({ severity: /girilmedi/.test(c.value) ? "eksik" : "oneri", category: "İmar", rule: "kot", ref: c.ref, text: `${c.label}: ${c.value}. ${c.note}` });
     }
   } catch { /* arsa bilgisi eksik */ }
 
@@ -60,6 +63,20 @@ export function projectAudit(program: Program, L: BuildingLayout, extraRequireme
     add({ ...it, category });
   }
   passed += pc.passed.length;
+  // Çatı (PAİY md. 40) ve ısı yalıtımı (TS 825:2024)
+  try {
+    const rf = roofInfo(L, program);
+    if (rf.type !== "duz") {
+      if (rf.ridge > 5 + 1e-6) add({ severity: "hata", category: "Çatı ve enerji", rule: "cati-mahya", ref: "PAİY md. 40/4", text: `Mahya yüksekliği ${rf.ridge.toFixed(2).replace(".", ",")} m: en çok 5,00 m olabilir.` });
+      else passed++;
+      if (/biti[şs]ik/i.test(program.zoning?.order ?? "") && rf.type === "kirma") add({ severity: "oneri", category: "Çatı ve enerji", rule: "cati-nizam", ref: "PAİY md. 40/4", text: "İki taraftan bitişik binalarda çatı ön ve arka cepheye akıntılı beşik çatı varsayılarak belirlenir; kırma çatı yerine beşik çatı düşünün." });
+    } else if (L.roofHeight < 1.1 - 1e-6) add({ severity: "oneri", category: "Çatı ve enerji", rule: "cati-parapet", ref: "PAİY md. 40/6", text: `Teras çatı parapeti ${L.roofHeight.toFixed(2).replace(".", ",")} m: teras kullanıma açıksa 1,10 m parapet ya da korkuluk zorunludur.` });
+    const en = energyCheck(program, L);
+    if (en.zone == null) add({ severity: "eksik", category: "Çatı ve enerji", rule: "ts825-bolge", ref: "TS 825:2024", text: "TS 825 iklim bölgesi bulunamadı: künyeye ili girin ya da İmar sekmesinden bölgeyi seçin; ısı yalıtımı kalınlıkları 3. bölgeye göre önerildi." });
+    const ins = en.elements.filter((e) => e.insulation).map((e) => `${e.name.toLocaleLowerCase("tr")} ${e.insulation!.cm} cm`);
+    add({ severity: "oneri", category: "Çatı ve enerji", rule: "ts825", ref: "TS 825:2024 · MHGM-2025/1", text: `${en.zone ?? 3}. iklim bölgesi (U duvar ≤ ${U_TARGET[en.zone ?? 3].wall.toFixed(2).replace(".", ",")}): en az ${ins.join(", ")} yalıtım (λ ≤ 0,035–0,040) ve Uw ≤ 1,8 doğrama gerekir. Kesin hesap ısı yalıtım projesinde yapılır.` });
+    for (const n of en.notes.slice(0, 1)) add({ severity: "oneri", category: "Çatı ve enerji", rule: "enerji", ref: "Binalarda Enerji Performansı Yön.", text: n });
+  } catch { /* çatı / enerji hesabı yapılamadı */ }
   // programdan sapma (müşterinin istediği alan)
   for (const iss of roomChecks(L, prof)) {
     if (!iss.soft && !/Diğer oda|Giriş holü/.test(iss.message)) continue; // yönetmelik maddeleri yukarıda, madde numarasıyla

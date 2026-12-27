@@ -16,6 +16,7 @@ import { parkingStalls, sitePool, zoningCheck } from "./zoning";
 import { furnishFloor, furnitureLabel, furnitureSymbol, localSize, type Furniture } from "./furniture";
 import { lightingPlan } from "./interior";
 import { mepPlan } from "./mep";
+import { kotText } from "./kot";
 import { DxfDoc, type LayerDef, type LtypeDef, type Pt, type Space } from "./dxfwriter";
 
 export type DxfUnit = "m" | "cm" | "mm";
@@ -639,9 +640,19 @@ function drawElevation(d: Space, L: BuildingLayout, facade: Facade, ox: number, 
 function drawSite(d: Space, L: BuildingLayout, p: Program, ox: number, oy: number) {
   const z = zoningCheck(p, L);
   const sw = p.site.width, sd = p.site.depth;
-  d.rect("A-ARSA", ox, oy, sw, sd);
+  if (z.parcel?.custom) d.pline("A-ARSA", z.parcel.poly.map((q): Pt => [ox + q.x, oy + q.y]), true);
+  else d.rect("A-ARSA", ox, oy, sw, sd);
   const s = z.setbacks;
-  d.rect("A-CEKME", ox + s.side, oy + s.front, Math.max(0, sw - 2 * s.side), Math.max(0, sd - s.front - s.rear));
+  if (z.envelope && z.envelope.length >= 3) d.pline("A-CEKME", z.envelope.map((q): Pt => [ox + q.x, oy + q.y]), true);
+  else d.rect("A-CEKME", ox + s.side, oy + s.front, Math.max(0, sw - 2 * s.side), Math.max(0, sd - s.front - s.rear));
+  // kenar tipleri ve köşe kotları (tabii zemin)
+  if (z.parcel) for (const e of z.parcel.edges) if (e.kind !== "komsu" || z.parcel.custom) {
+    const ang = Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x) * 180 / Math.PI;
+    const rot = ang > 90 || ang < -90 ? ang + 180 : ang;
+    const nx = (e.b.y - e.a.y) / (e.len || 1), ny = -(e.b.x - e.a.x) / (e.len || 1);
+    d.text("A-MAHAL", ox + (e.a.x + e.b.x) / 2 + nx * 1.2, oy + (e.a.y + e.b.y) / 2 + ny * 1.2, 0.25, `${e.kind === "yol" ? `YOL${e.roadWidth ? ` ${e.roadWidth} m` : ""}` : e.kind === "kamusal" ? "PARK / YEŞİL ALAN" : "KOMŞU PARSEL"}`, 1, rot);
+  }
+  if (z.kot) for (const c of z.kot.corners) d.text("A-OLCU", ox + c.x + (c.x > sw / 2 ? -0.3 : 0.3), oy + c.y + (c.y > sd / 2 ? -0.5 : 0.3), 0.2, `TZ ${kotText(c.z, z.kot)}`, c.x > sw / 2 ? 2 : 0);
   // bina (sokak y=0 altta)
   const bl = z.blocks ?? [{ name: "", index: 0, L, x: z.building.x, y: z.building.y }];
   for (const b of bl) {

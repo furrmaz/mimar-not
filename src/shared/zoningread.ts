@@ -51,7 +51,7 @@ function fill(v: unknown): unknown {
   if (!v || typeof v !== "object") return v;
   const o = { ...(v as Record<string, unknown>) };
   for (const k of Object.keys(ZoningReadSchema.shape)) if (!(k in o)) o[k] = k === "planNotes" || k === "unreadable" ? [] : k === "isZoningDoc" ? true : null;
-  for (const k of ["taks", "kaks", "maxFloors", "hmax", "frontSetback", "sideSetback", "rearSetback", "parcelArea", "frontage", "depth", "roadWidth"]) {
+  for (const k of ["taks", "kaks", "maxFloors", "hmax", "frontSetback", "sideSetback", "rearSetback", "parcelArea", "frontage", "depth", "roadWidth", "roadLevel"]) {
     const x = o[k];
     if (typeof x === "string") { const n = Number(x.replace(",", ".").replace(/[^\d.]/g, "")); o[k] = Number.isFinite(n) && x.trim() ? n : null; }
   }

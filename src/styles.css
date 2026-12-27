@@ -793,3 +793,14 @@ table.takeoff td.num { white-space: nowrap; }
 @media (display-mode: standalone) { .install-hint { display: none; } }
 /* Hesap/ayar penceresi açıkken bant araya girmesin */
 body:has(.modal-bg) .install-hint { display: none; }
+/* Parsel kenarları tablosu */
+.parcel-edges input, .parcel-edges select { width: 100%; min-width: 64px; }
+.parcel-edges td { vertical-align: middle; }
+
+/* Ruhsat seti PDF menüsü */
+.pdf-pop { position: relative; display: inline-block; }
+.pdf-pop > summary { list-style: none; cursor: pointer; }
+.pdf-pop > summary::-webkit-details-marker { display: none; }
+.pdf-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; background: var(--panel, #fff); border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 4px; min-width: 220px; box-shadow: 0 6px 20px rgba(0,0,0,.12); }
+.pdf-menu .btn { text-align: left; }
+@media print { .pdf-pop { display: none; } }

@@ -9,6 +9,9 @@ import { permitInfo, parcelLabel } from "./permit";
 import { FACADE_NAMES, planSVG, sectionSVG, elevationSVG, sitePlanSVG, withSheetNo, type Facade } from "./svg";
 import { DETAILS, detailSVG } from "./details";
 import { roomScheduleSVG, openingScheduleSVG } from "./schedules";
+import { roofPlanSVG } from "./roofplan";
+import { energyCheck } from "./energy";
+import { kotText } from "./kot";
 
 const n2 = (v: number) => v.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const lim = (v: number | null | undefined, unit = "") => (v == null ? "EKSİK" : `${n2(v)}${unit}`);
@@ -25,7 +28,7 @@ export function imarSummarySVG(L: BuildingLayout, p: Program): string {
     ["Proje kodu", k.projectCode || "—", "", "", "Dijital Proje Yön. EK-1"],
     ["Uygulanan yönetmelik", k.regulation.name, "", "", "PAİY md. 69"],
     ["Yapı nizamı", zo?.order || "—", "", "", "İmar durumu"],
-    ["Parsel alanı", `${n2(z.siteArea)} m²`, `${n2(p.site.width)} × ${n2(p.site.depth)} m`, null, "Tapu"],
+    ["Parsel alanı", `${n2(z.siteArea)} m²`, z.parcel?.custom ? `${z.parcel.poly.length} köşeli parsel${z.parcel.corner ? ", köşe başı" : ""}` : `${n2(p.site.width)} × ${n2(p.site.depth)} m${z.parcel?.corner ? ", köşe başı" : ""}`, null, "Tapu"],
   ].map((r) => r.map(String));
   rows[4][3] = "";
   const t = c("TAKS"), ka = c("KAKS (emsal)"), fl = c("Kat adedi"), h = c("Bina yüksekliği");
@@ -36,7 +39,12 @@ export function imarSummarySVG(L: BuildingLayout, p: Program): string {
   for (const [lab, key, def] of [["Ön bahçe mesafesi", "frontSetback", DEFAULT_SETBACKS.front], ["Yan bahçe mesafesi", "sideSetback", DEFAULT_SETBACKS.side], ["Arka bahçe mesafesi", "rearSetback", DEFAULT_SETBACKS.rear]] as const) {
     const q = c(lab);
     const v = zo?.[key];
-    rows.push([lab, v == null ? `${n2(def)} m (PAİY varsayılanı)` : `${n2(v)} m`, q?.value ?? "—", q?.ok == null ? "EKSİK" : q.ok ? "Uygun" : "Aşıyor", q?.ref ?? ""]);
+    rows.push([lab, (q?.limit && q.limit !== "—" ? q.limit.replace(/^≥ /, "") : `${n2(v ?? def)} m`) + (v == null ? " (PAİY varsayılanı)" : ""), q?.value ?? "—", q?.ok == null ? "EKSİK" : q.ok ? "Uygun" : "Aşıyor", q?.ref ?? ""]);
+  }
+  if (z.kot) {
+    const k2 = z.kot;
+    rows.push(["Kotlandırma", k2.methodText, `±0.00 = ${k2.zeroAbs != null ? n2(k2.zeroAbs) : `yol + ${n2(-k2.road)} m`}`, "", "PAİY md. 10–12"]);
+    rows.push(["Kot alınan nokta", k2.roadAbs != null ? `yol ${n2(k2.roadAbs)}` : "EKSİK (kot belgesi)", `${kotText(k2.kotPoint, k2)} · subasman ${n2(k2.subasman)} m`, k2.subasman <= 1.2 ? "Uygun" : "Aşıyor", "PAİY md. 9/1-c, 11"]);
   }
   for (const n of (zo?.planNotes ?? []).slice(0, 8)) rows.push(["Plan notu", n, "", "", "İmar durumu"]);
   return tableSVG(`${p.projectName} — İmar durumu özeti`, "İmar durumu belgesindeki değerler ve projenin karşılığı · EKSİK: belgeden girilmedi, denetlenmedi",
@@ -59,6 +67,19 @@ export function areaCalcSVG(L: BuildingLayout, p: Program): string {
     body, { title: "Alan tabloları", no: "MIM-xx" });
 }
 
+/** Isı yalıtımı özeti (TS 825:2024): iklim bölgesi, hedef U değerleri, önerilen kesitler ve yalıtım kalınlıkları */
+export function energySVG(L: BuildingLayout, p: Program): string {
+  const e = energyCheck(p, L);
+  const n3 = (v: number) => v.toFixed(2).replace(".", ",");
+  const rows = e.elements.map((q) => [q.name, n2(q.area), `≤ ${n3(q.target)}`, n3(q.u), q.u <= q.target + 1e-6 ? "Uygun" : "Aşıyor", q.layers]);
+  rows.push(["Ortalama (alan ağırlıklı)", n2(e.totalArea), "", n3(e.meanU), "", `pencere / dış duvar oranı %${(e.glazingRatio * 100).toFixed(0)}`]);
+  for (const n of e.notes) rows.push(["Not", "", "", "", "", n]);
+  const zt = e.zone == null ? "iklim bölgesi EKSİK (3. bölgeye göre)" : `${e.zone}. iklim bölgesi (${e.source === "elle" ? "elle seçildi" : e.source === "ilce" ? "ilçeden" : "ilden"})`;
+  return tableSVG(`${p.projectName} — Isı yalıtımı özeti (TS 825:2024)`, `${zt} · U: W/m²K · avan proje ön hesabıdır; kesin hesap ve Enerji Kimlik Belgesi ısı yalıtım projesinde`,
+    [{ label: "Yapı bileşeni", w: 2 }, { label: "Alan m²", w: 0.8, align: "end" }, { label: "Hedef U", w: 0.8, align: "end" }, { label: "Hesap U", w: 0.8, align: "end" }, { label: "Durum", w: 0.7, align: "middle" }, { label: "Önerilen kesit", w: 4.6 }],
+    rows, { title: "Isı yalıtımı özeti", no: "MIM-xx" });
+}
+
 export interface PermitSheet { no: string; title: string; svg: string }
 
 /** Ruhsat sırasıyla paftalar. Kapak (MIM-00) arayüzde HTML olarak basılır; listede başlığıyla yer alır. */
@@ -67,12 +88,14 @@ export function permitSheets(L: BuildingLayout, p: Program): PermitSheet[] {
     { title: "Vaziyet planı", make: () => sitePlanSVG(L, p) },
     { title: "İmar durumu özeti", make: () => imarSummarySVG(L, p) },
     ...L.floors.map((f) => ({ title: `${f.name} planı`, make: () => planSVG(L, f, p) })),
+    { title: "Çatı planı", make: () => roofPlanSVG(L, p) },
     { title: "A-A kesiti", make: () => sectionSVG(L, p) },
     ...(Object.keys(FACADE_NAMES) as Facade[]).map((f) => ({ title: FACADE_NAMES[f], make: () => elevationSVG(L, p, f) })),
     ...DETAILS.filter((d) => d.id !== "parapet" || L.roof === "duz").map((d) => ({ title: d.name, make: () => detailSVG(d.id, p, L) })),
     { title: "Doğrama çizelgesi", make: () => openingScheduleSVG(L, p) },
     { title: "Mahal listesi", make: () => roomScheduleSVG(L, p) },
     { title: "Alan tabloları", make: () => areaCalcSVG(L, p) },
+    { title: "Isı yalıtımı özeti", make: () => energySVG(L, p) },
   ];
   return list.map((s, i) => {
     const no = `MIM-${String(i + 1).padStart(2, "0")}`;

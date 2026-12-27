@@ -9,7 +9,8 @@ import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import type { BuildingLayout } from "../geometry/layout";
-import { LAYERS, buildModel, defaultLayers, setGlassEnv, setGlassGlow, setGlassInside, type LayerId, type ModelOptions } from "../geometry/model3d";
+import { siteLevels } from "../geometry/layout";
+import { LAYERS, buildModel, defaultLayers, zoningEnvelope3D, setGlassEnv, setGlassGlow, setGlassInside, type LayerId, type ModelOptions } from "../geometry/model3d";
 import { AMBIENCE_NAMES, shotAt, shotsDuration, tourStops, videoShots, type Ambience, type CamPose, type Shot, type TourStop } from "../geometry/tour";
 import { planFrame, planSVG } from "../geometry/svg";
 import { ModelSummary } from "./ModelSummary";
@@ -689,6 +690,13 @@ export function ThreeView({ layout, program, refImages = [], onSettings, viewer 
       m.name = b.name;
       m.position.set(b.x - z.building.x, 0, b.y - z.building.y);
       model.add(m);
+    }
+    // imar zarfı (katman): yapı yaklaşma sınırı Hmax'a (yoksa kat adedi × 3 m'ye) kadar
+    if (!tour && layers.imar && z.parcel && z.envelope) {
+      const zn = program.zoning;
+      const kp = z.kot?.kotPoint ?? 0;
+      const top = zn?.hmax ? kp + zn.hmax : zn?.maxFloors ? kp + zn.maxFloors * 3 + 0.5 : layout.totalHeight + 1;
+      model.add(zoningEnvelope3D(z.parcel.poly, z.envelope, z.building.x, z.building.y, siteLevels(layout).lot, top));
     }
     c.scene.add(model);
     c.model = model;
