@@ -5,6 +5,7 @@ import type { BuildingLayout, FloorLayout, Opening, Rect } from "./layout";
 import { ZONE_COLORS, commonStairs, near, siteLevels } from "./layout";
 import type { Program } from "../shared/schema";
 import { entranceWalk, parkingFit, sitePool, zoningCheck } from "./zoning";
+import { kotText } from "./kot";
 import type { OfficeInfo } from "../office";
 import { furnishFloor, furnitureSymbol, type Prim } from "./furniture";
 import { legacyStairInfo, stairGeom, type StairInfo } from "./stair";
@@ -437,7 +438,8 @@ export function sectionSVG(L: BuildingLayout, program: Program): string {
   const Z = (z: number) => (topZ - z) * S + titleH;
   const p: string[] = [];
   p.push(text(16, 26, `${program.projectName} — A-A Kesiti`, 18, { anchor: "start", weight: 600 }));
-  p.push(text(16, 44, `Kesit hattı x = ${f2(L.cutX)} m · ölçek ≈ 1:100`, 11, { anchor: "start", fill: THIN }));
+  ZERO_ABS = program.site.roadLevel != null && Number.isFinite(program.site.roadLevel) ? program.site.roadLevel - lv.road : null;
+  p.push(text(16, 44, `Kesit hattı x = ${f2(L.cutX)} m · ölçek ≈ 1:100 · ±0.00 = ${ZERO_ABS != null ? ZERO_ABS.toFixed(2) : `yol ${f2(-lv.road)} m üstü`} · tretuvar ${f2(lv.road + 0.18)}`, 11, { anchor: "start", fill: THIN }));
 
   const groundZ = lv.grade;
   // zemin
@@ -590,11 +592,14 @@ export function sectionSVG(L: BuildingLayout, program: Program): string {
   p.push(text(X(0), Z(groundZ) + 16, "ÖN", 10, { fill: THIN, weight: 700 }));
   p.push(text(X(L.D), Z(groundZ) + 16, "ARKA", 10, { fill: THIN, weight: 700 }));
 
+  ZERO_ABS = null;
   return svgDoc(widthM * S, heightM * S + titleH, p.join(""), { title: "A-A kesiti", no: "A-300", scale: "1/100" });
 }
 
+/** Mutlak kot (±0.00'ın deniz seviyesine göre kotu); kesit / görünüş çizilirken ayarlanır */
+let ZERO_ABS: number | null = null;
 function levelMark(x: number, y: number, z: number) {
-  const lbl = Math.abs(z) < 0.005 ? "±0.00" : `${z > 0 ? "+" : ""}${f2(z)}`;
+  const lbl = (Math.abs(z) < 0.005 ? "±0.00" : `${z > 0 ? "+" : ""}${f2(z)}`) + (ZERO_ABS != null ? ` (${(ZERO_ABS + z).toFixed(2)})` : "");
   return `<polygon points="${x - 6},${y - 10} ${x + 6},${y - 10} ${x},${y}" fill="none" stroke="${INK}" stroke-width="1"/><line x1="${x - 14}" y1="${y}" x2="${x + 40}" y2="${y}" stroke="${INK}" stroke-width="0.7"/>${text(x + 12, y - 4, lbl, 10, { anchor: "start" })}`;
 }
 
@@ -788,12 +793,43 @@ export function sitePlanSVG(L: BuildingLayout, program: Program): string {
   const Y = (y: number) => titleH + M + (sd - y) * sc; // sokak altta
   const p: string[] = [];
   p.push(text(16, 26, `${z.blocks ? program.projectName.split(" · ")[0] : program.projectName} — Vaziyet Planı`, 18, { anchor: "start", weight: 600 }));
-  p.push(text(16, 44, `Arsa ${f2(sw)} × ${f2(sd)} m = ${(sw * sd).toFixed(0)} m²`, 11, { anchor: "start", fill: THIN }));
-  p.push(`<rect x="${X(0)}" y="${Y(sd)}" width="${sw * sc}" height="${sd * sc}" fill="#eef4e8" stroke="${INK}" stroke-width="1.6" stroke-dasharray="10 4"/>`);
-  // çekme hattı
-  const { front, side, rear } = z.setbacks;
-  p.push(`<rect x="${X(side)}" y="${Y(sd - rear)}" width="${Math.max(0, sw - 2 * side) * sc}" height="${Math.max(0, sd - front - rear) * sc}" fill="none" stroke="#c0392b" stroke-width="1" stroke-dasharray="4 3"/>`);
-  p.push(text(X(side) + 4, Y(sd - rear) + 12, "yapı yaklaşma sınırı", 9, { anchor: "start", fill: "#c0392b" }));
+  p.push(text(16, 44, z.parcel?.custom ? `Parsel ${z.siteArea.toFixed(0)} m² · ${z.parcel.poly.length} köşe${z.parcel.corner ? " · köşe başı" : ""}${z.kot ? ` · ${z.kot.methodText}` : ""}` : `Arsa ${f2(sw)} × ${f2(sd)} m = ${(sw * sd).toFixed(0)} m²${z.parcel?.corner ? " · köşe başı" : ""}${z.kot ? ` · ${z.kot.methodText}` : ""}`, 11, { anchor: "start", fill: THIN }));
+  const pts = (q: { x: number; y: number }[]) => q.map((v) => `${X(v.x).toFixed(1)},${Y(v.y).toFixed(1)}`).join(" ");
+  const pc = z.parcel;
+  if (pc) {
+    p.push(`<polygon points="${pts(pc.poly)}" fill="#eef4e8" stroke="${INK}" stroke-width="1.6" stroke-dasharray="10 4"/>`);
+    // kenar tipleri: yol kenarı kalın, park / yeşil alan yeşil
+    for (const e of pc.edges) {
+      const mx = (e.a.x + e.b.x) / 2, my = (e.a.y + e.b.y) / 2;
+      const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, l = Math.hypot(dx, dy) || 1;
+      const nx = dy / l, ny = -dx / l; // dış normal
+      if (e.kind === "yol") p.push(`<line x1="${X(e.a.x)}" y1="${Y(e.a.y)}" x2="${X(e.b.x)}" y2="${Y(e.b.y)}" stroke="#6b6b6b" stroke-width="3.2"/>`);
+      if (e.kind === "kamusal") p.push(`<line x1="${X(e.a.x)}" y1="${Y(e.a.y)}" x2="${X(e.b.x)}" y2="${Y(e.b.y)}" stroke="#4f7a3a" stroke-width="3"/>`);
+      const lab = e.kind === "yol" ? `YOL${e.roadWidth ? ` ${f2(e.roadWidth)} m` : ""}` : e.kind === "kamusal" ? "PARK / YEŞİL ALAN" : "komşu parsel";
+      const ang = Math.atan2(-(Y(e.b.y) - Y(e.a.y)), X(e.b.x) - X(e.a.x)) * 180 / Math.PI;
+      const rot = ang > 90 || ang < -90 ? -ang + 180 : -ang;
+      const onStreet = e.kind === "yol" && Math.max(e.a.y, e.b.y) < 0.5; // alttaki sokak kenarı: SOKAK yazısında
+      if ((pc.custom || e.kind !== "yol" || pc.corner) && !onStreet) p.push(text(X(mx + nx * 1.6), Y(my + ny * 1.6) + 4, `${lab} · ${f2(e.len)}`, 9, { fill: e.kind === "komsu" ? THIN : INK, weight: e.kind === "komsu" ? 400 : 700, rotate: Math.round(rot) }));
+    }
+  } else p.push(`<rect x="${X(0)}" y="${Y(sd)}" width="${sw * sc}" height="${sd * sc}" fill="#eef4e8" stroke="${INK}" stroke-width="1.6" stroke-dasharray="10 4"/>`);
+  // çekme hattı (imar zarfı)
+  if (z.envelope && z.envelope.length >= 3) {
+    p.push(`<polygon points="${pts(z.envelope)}" fill="none" stroke="#c0392b" stroke-width="1" stroke-dasharray="4 3"/>`);
+    const top = z.envelope.reduce((a, v) => (v.y > a.y || (Math.abs(v.y - a.y) < 1e-6 && v.x < a.x) ? v : a));
+    p.push(text(X(top.x) + 4, Y(top.y) + 12, "yapı yaklaşma sınırı", 9, { anchor: "start", fill: "#c0392b" }));
+  } else {
+    const { front, side, rear } = z.setbacks;
+    p.push(`<rect x="${X(side)}" y="${Y(sd - rear)}" width="${Math.max(0, sw - 2 * side) * sc}" height="${Math.max(0, sd - front - rear) * sc}" fill="none" stroke="#c0392b" stroke-width="1" stroke-dasharray="4 3"/>`);
+    p.push(text(X(side) + 4, Y(sd - rear) + 12, "yapı yaklaşma sınırı", 9, { anchor: "start", fill: "#c0392b" }));
+  }
+  // köşe kotları (tabii zemin) ve kot alınan nokta
+  const kt = z.kot;
+  if (kt && pc) {
+    for (const c of kt.corners) {
+      p.push(`<circle cx="${X(c.x)}" cy="${Y(c.y)}" r="2.2" fill="${INK}"/>`);
+      p.push(text(X(c.x) + (c.x > sw / 2 ? -5 : 5), Y(c.y) + (c.y > sd / 2 ? -6 : 13), `TZ ${kotText(c.z, kt)}`, 8.5, { anchor: c.x > sw / 2 ? "end" : "start", fill: "#5a4a2a" }));
+    }
+  }
   // bina
   const b = z.building;
   if (z.blocks) {
@@ -852,6 +888,7 @@ export function sitePlanSVG(L: BuildingLayout, program: Program): string {
   }
   if (!z.blocks) {
     p.push(text(X(b.x + L.W / 2), Y(b.y + L.D / 2) + 4, `${L.floors.filter((f) => f.z >= 0).length} kat · ${(L.W * L.D).toFixed(0)} m²`, 11, { weight: 600 }));
+    if (kt) p.push(text(X(b.x + L.W / 2), Y(b.y + L.D / 2) + 18, `±0,00${kt.zeroAbs != null ? ` = ${kt.zeroAbs.toFixed(2).replace(".", ",")}` : ""}`, 9.5, { fill: INK }));
     p.push(dimLine(X(b.x + L.W / 2) + 10, Y(0), X(b.x + L.W / 2) + 10, Y(b.y), `ön ${f2(b.y)}`, -1));
     p.push(dimLine(X(0), Y(b.y + L.D / 2), X(b.x), Y(b.y + L.D / 2), `${f2(b.x)}`, 1));
   } else {
@@ -860,7 +897,8 @@ export function sitePlanSVG(L: BuildingLayout, program: Program): string {
   // ölçüler
   p.push(dimLine(X(0), Y(0) + 18, X(sw), Y(0) + 18, f2(sw), -1));
   p.push(dimLine(X(sw) + 18, Y(0), X(sw) + 18, Y(sd), f2(sd), -1));
-  p.push(text(X(sw / 2), Y(0) + 40, "SOKAK", 11, { weight: 700, fill: THIN }));
+  const rw = z.parcel?.edges.find((e) => e.kind === "yol" && Math.max(e.a.y, e.b.y) < 0.5)?.roadWidth;
+  p.push(text(X(sw / 2), Y(0) + 40, kt ? `SOKAK${rw ? ` (${f2(rw)} m)` : ""} · yol ${kotText(kt.road, kt)} · tretuvar ${kotText(kt.tretuvar, kt)}` : "SOKAK", 11, { weight: 700, fill: THIN }));
   // kuzey oku
   const nx = X(sw) + 50, ny = Y(sd) + 20;
   p.push(`<polygon points="${nx},${ny} ${nx - 8},${ny + 26} ${nx},${ny + 20} ${nx + 8},${ny + 26}" fill="${INK}"/>${text(nx, ny - 4, "K", 11, { weight: 700 })}`);

@@ -145,6 +145,10 @@ export const ProgramSchema = z.object({
     ada: z.string().nullable().optional().describe("Ada no; yoksa null"),
     parsel: z.string().nullable().optional().describe("Parsel no; yoksa null"),
     projectCode: z.string().nullable().optional().describe("İdarenin verdiği proje kodu (Dijital Proje Yönetmeliği EK-1); bilinmiyorsa null"),
+    polygon: z.array(z.object({ x: z.number(), y: z.number() })).nullable().optional().describe("Parsel köşe noktaları (m; x sokak boyunca, y sokaktan arkaya, ilk kenar sokak). Dikdörtgen parselde ya da bilinmiyorsa null"),
+    edges: z.array(z.object({ kind: z.enum(["yol", "komsu", "kamusal"]), roadWidth: z.number().nullable().optional() })).nullable().optional().describe("Parsel kenarlarının tipi (polygon sırasıyla; dikdörtgende ön, sağ, arka, sol): yol, komşu parsel ya da park/yeşil alan. Bilinmiyorsa null"),
+    roadLevel: z.number().nullable().optional().describe("Kot alınan yolun mutlak kotu (m, ör. 112.40; imar durumu / kot belgesinden). Bilinmiyorsa null"),
+    climateZone: z.number().nullable().optional().describe("TS 825 iklim bölgesi (1–6); bilinmiyorsa null (ilden bulunur)"),
   }),
   zoning: z.object({
     taks: z.number().nullable().describe("İmar durumundaki TAKS (taban alanı katsayısı); notlarda yoksa null"),

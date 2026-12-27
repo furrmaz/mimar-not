@@ -38,7 +38,7 @@ import { applyBrief, briefForPrompt, dataUrlToImage } from "./brief";
 import { loadOffice, todayTR, type OfficeInfo } from "./office";
 import { roomChecks } from "./geometry/roomcheck";
 import { regulationOf, parcelLabel, permitInfo } from "./geometry/permit";
-import { permitSheets } from "./geometry/permitsheets";
+import { ruhsatSheetList, coverSVG } from "./geometry/ruhsatset";
 import { withSheetNo } from "./geometry/svg";
 import { blockTypeKey, blockView, isMultiBlock, unitCounts } from "./geometry/blocks";
 import { BlocksEditor } from "./components/BlocksEditor";
@@ -447,6 +447,31 @@ export default function App() {
       await saveOutput(name, "dxf", dxf);
     }
   };
+  /** Ruhsat seti PDF/A-2b: tek dosya ya da her pafta ayrı PDF (ZIP, Dijital Proje Yönetmeliği adlandırması) */
+  const savePdfA = async (kind: "tek" | "ayri") => {
+    if (!view || !layout || !program) return;
+    setToast("PDF/A hazırlanıyor…");
+    try {
+      const [{ sheetsToPdf, sheetFileName }, { loadPdfAssets }, { zip }] = await Promise.all([import("./geometry/svgpdf"), import("./geometry/pdfassets"), import("./geometry/zip")]);
+      const assets = await loadPdfAssets();
+      const { sheets, extras } = ruhsatSheetList(view, program, layout);
+      const date = todayTR();
+      const all = [{ no: "MIM-00", title: "Proje kapağı", svg: coverSVG(program, office, date, sheets, extras) }, ...sheets, ...extras];
+      const code = permitInfo(view).projectCode.trim();
+      const author = [office.architect, office.office].filter(Boolean).join(" · ") || "Planhane";
+      if (kind === "tek") {
+        const pdf = await sheetsToPdf(all, assets, { title: `${view.projectName} — ruhsat seti`, author, subject: "Mimari ruhsat projesi", keywords: ["ruhsat", "mimari", code].filter(Boolean) });
+        await saveOutput(`${code ? `${code}_MM - ` : ""}${view.projectName} - ruhsat seti (PDF-A)`, "pdf", pdf);
+      } else {
+        const files = [];
+        for (const s of all) files.push({ name: sheetFileName(code, s.no, s.title), data: await sheetsToPdf([s], assets, { title: `${view.projectName} — ${s.no} ${s.title}`, author, subject: "Mimari ruhsat projesi" }) });
+        await saveOutput(`${code ? `${code}_MM - ` : ""}${view.projectName} - paftalar (PDF-A)`, "zip", zip(files));
+      }
+      setToast(kind === "tek" ? "Ruhsat seti PDF/A-2b olarak kaydedildi." : `${all.length} pafta ayrı PDF/A-2b dosyası olarak (ZIP) kaydedildi.`);
+    } catch (e) {
+      setToast(`PDF/A üretilemedi: ${(e as Error).message}`);
+    }
+  };
   const savePDF = async (mode: "set" | "sunum" | "maliyet" = "set") => {
     if (!view) return;
     setPrintMode(mode);
@@ -641,7 +666,14 @@ export default function App() {
                   </button>
                   <button className="btn ghost small" onClick={() => saveOutput(view.projectName, "ifc", buildIFC(layout, view, office.architect))} title="IFC4 BIM modeli: katlar, duvarlar, kapı/pencere, döşeme ve mahaller (Revit, ArchiCAD, BricsCAD)">IFC (BIM)</button>
                   <button className="btn ghost small" onClick={() => saveOutput(`${program!.projectName}-program`, "json", JSON.stringify(program, null, 2))}>JSON</button>
-                  {!isNative() && <button className="btn small" onClick={() => void savePDF("set")}title="MIM-00 kapak, vaziyet, imar özeti, planlar, kesit, görünüşler, detaylar ve çizelgeler; ruhsat sırasıyla numaralı">Ruhsat seti (PDF)</button>}
+                  <details className="pdf-pop">
+                    <summary className="btn small">Ruhsat seti (PDF)</summary>
+                    <div className="pdf-menu">
+                      <button className="btn small" onClick={() => void savePdfA("tek")} title="Tek dosya, PDF/A-2b (Dijital Proje Yönetmeliği teslim biçimi): gömülü font, sRGB, vektörel">Tek dosya (PDF/A)</button>
+                      <button className="btn small" onClick={() => void savePdfA("ayri")} title="Her pafta ayrı PDF/A-2b dosyası, {proje kodu}_MM-01_VAZIYET-PLANI.pdf adlarıyla, ZIP içinde">Paftalar ayrı ayrı (PDF/A, ZIP)</button>
+                      {!isNative() && <button className="btn small ghost" onClick={() => void savePDF("set")} title="MIM-00 kapak, vaziyet, imar özeti, planlar, kesit, görünüşler, detaylar ve çizelgeler; tarayıcının yazdırma penceresiyle">Yazdır</button>}
+                    </div>
+                  </details>
                   {!isNative() && <button className="btn small" onClick={() => void savePDF("sunum")} title="Müşteriye verilecek sunum: kapak, proje özeti, mekân listesi, renkli planlar, cepheler ve yaklaşık maliyet">Müşteri sunumu (PDF)</button>}
                   {CLOUD && <button className="btn small" onClick={() => setShowShare(true)} title="Müşterinize salt okunur bağlantı gönderin: sunum turunu izler, odaları gezer, plan üstüne yorum bırakır">Müşteriyle paylaş</button>}
                 </div>
@@ -785,36 +817,7 @@ export default function App() {
 /** Yalnızca yazdırırken görünen ruhsat / çizim seti (tarayıcıdan PDF olarak kaydedilir).
  *  Ruhsat sırası: MIM-00 kapak, vaziyet, imar özeti, kat planları, kesit, görünüşler, detaylar, çizelgeler; ardından ekler (analiz). */
 function PrintSet({ program, root, layout, office }: { program: Program; root: Program; layout: ReturnType<typeof buildLayout>; office: OfficeInfo }) {
-  const { sheets, extras } = useMemo(() => {
-    const analysis = (v: Program, L: ReturnType<typeof buildLayout>) => L.floors.map((f) => analysisSVG(L, f, v));
-    if (!isMultiBlock(root)) {
-      const sh = permitSheets(layout, program);
-      return { sheets: sh, extras: analysis(program, layout).map((svg, i) => ({ no: `EK-${String(i + 1).padStart(2, "0")}`, title: "Analiz", svg })) };
-    }
-    // çok bloklu: vaziyet planı + her blok tipi bir kez (aynı bloklar tekrar edilmez)
-    const seen = new Set<string>();
-    const out: { no: string; title: string; svg: string }[] = [];
-    const extra: { no: string; title: string; svg: string }[] = [];
-    let n = 1;
-    const no = () => `MIM-${String(n++).padStart(2, "0")}`;
-    { const k = no(); out.push({ no: k, title: "Vaziyet planı", svg: withSheetNo(k, () => sitePlanSVG(layout, program)) }); }
-    root.blocks!.forEach((_, i) => {
-      const key = blockTypeKey(root, i);
-      if (seen.has(key)) return;
-      seen.add(key);
-      const v = blockView(root, i);
-      const same = root.blocks!.filter((_, k) => blockTypeKey(root, k) === key).map((b) => b.name);
-      const vv = same.length > 1 ? { ...v, projectName: `${root.projectName} · ${same.join(", ")}` } : v;
-      const L = buildLayout(vv);
-      for (const s of permitSheets(L, vv).filter((s) => s.title !== "Vaziyet planı" && !DETAILS.some((d) => d.name === s.title))) {
-        const k = no();
-        out.push({ ...s, no: k, svg: s.svg.replace(/>MIM-\d\d</, `>${k}<`) });
-      }
-      extra.push(...analysis(vv, L).map((svg) => ({ no: `EK-${String(extra.length + 1).padStart(2, "0")}`, title: "Analiz", svg })));
-    });
-    for (const d of DETAILS.filter((d) => d.id !== "parapet" || layout.roof === "duz")) { const k = no(); out.push({ no: k, title: d.name, svg: withSheetNo(k, () => detailSVG(d.id, program, layout)) }); }
-    return { sheets: out, extras: extra };
-  }, [program, root, layout]);
+  const { sheets, extras } = useMemo(() => ruhsatSheetList(program, root, layout), [program, root, layout]);
   const units = isMultiBlock(root) ? unitCounts(root) : [];
   const k = permitInfo(root);
   const z = root.zoning;

@@ -93,20 +93,37 @@ export function tableSVG(title: string, sub: string, cols: { label: string; w: n
     const tx = c.align === "end" ? xs[i] + cw - 6 : c.align === "middle" ? xs[i] + cw / 2 : xs[i] + 6;
     p.push(text(tx, TOP + 15, c.label, 10, { anchor: c.align ?? "start", fill: "#fff", weight: 600 }));
   });
+  // uzun metin sözcük sınırından alt satıra geçer (en çok 3 satır); satır yüksekliği buna göre artar
+  const wrap = (v: string, max: number) => {
+    if (v.length <= max) return [v];
+    const out: string[] = [];
+    let cur = "";
+    for (const w of v.split(" ")) {
+      if ((cur ? cur + " " + w : w).length > max && cur) { out.push(cur); cur = w; } else cur = cur ? cur + " " + w : w;
+    }
+    if (cur) out.push(cur);
+    if (out.length > 3) { out.length = 3; out[2] = out[2].slice(0, Math.max(1, max - 1)) + "…"; }
+    return out.map((l) => (l.length > max ? l.slice(0, max - 1) + "…" : l));
+  };
+  let y = TOP + RH;
   rows.forEach((r, k) => {
-    const y = TOP + RH * (k + 1);
-    if (k % 2) p.push(`<rect x="${M}" y="${y}" width="${W - 2 * M}" height="${RH}" fill="#f6f5f2"/>`);
-    p.push(`<line x1="${M}" y1="${y + RH}" x2="${W - M}" y2="${y + RH}" stroke="#e2e0da" stroke-width="0.8"/>`);
-    r.forEach((v, i) => {
+    const cells = r.map((v, i) => {
+      const cw = ((W - 2 * M) * cols[i].w) / tot;
+      return wrap(v, Math.floor((cw - 10) / 5.4));
+    });
+    const lines = Math.max(1, ...cells.map((c) => c.length));
+    const h = RH + (lines - 1) * 12;
+    if (k % 2) p.push(`<rect x="${M}" y="${y}" width="${W - 2 * M}" height="${h}" fill="#f6f5f2"/>`);
+    p.push(`<line x1="${M}" y1="${y + h}" x2="${W - M}" y2="${y + h}" stroke="#e2e0da" stroke-width="0.8"/>`);
+    cells.forEach((ls, i) => {
       const c = cols[i];
       const cw = ((W - 2 * M) * c.w) / tot;
-      const max = Math.floor((cw - 10) / 5.4);
-      const t = v.length > max ? v.slice(0, max - 1) + "…" : v;
       const tx = c.align === "end" ? xs[i] + cw - 6 : c.align === "middle" ? xs[i] + cw / 2 : xs[i] + 6;
-      p.push(text(tx, y + 15, t, 10, { anchor: c.align ?? "start", weight: i === 0 ? 700 : 400 }));
+      ls.forEach((t, j) => p.push(text(tx, y + 15 + j * 12, t, 10, { anchor: c.align ?? "start", weight: i === 0 ? 700 : 400 })));
     });
+    y += h;
   });
-  const H = TOP + RH * (rows.length + 1) + 20;
+  const H = y + 20;
   return svgDoc(W, H, p.join(""), { ...meta, scale: "—" });
 }
 

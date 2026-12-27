@@ -4,7 +4,8 @@ import type { Program } from "../shared/schema";
 import { buildLayout, isPool, type BuildingLayout } from "./layout";
 import { blockTypeKey, blockView, isMultiBlock } from "./blocks";
 import { floorFootprintArea } from "./massing";
-import { envelopeOverflow } from "./permit";
+import { kotInfo, type KotInfo } from "./kot";
+import { envelopeOf, parcelOf, placeInParcel, rectOverlapArea, rectSegDist, roleDistances, type Parcel, type Pt } from "./parcel";
 
 export interface SiteBlock { name: string; index: number; L: BuildingLayout; x: number; y: number }
 
@@ -17,6 +18,8 @@ export interface Check {
   ref?: string;
   /** Ek açıklama (ör. zarf dışında kalan alan) */
   note?: string;
+  /** Bilgi satırı (sınır yok ama eksik de değil) */
+  info?: boolean;
 }
 
 export interface ZoningResult {
@@ -32,6 +35,14 @@ export interface ZoningResult {
   checks: Check[];
   /** Çok bloklu projede tüm bloklar (arsa koordinatında) */
   blocks?: SiteBlock[];
+  /** Parsel (poligon ya da dikdörtgen) ve kenar tipleri */
+  parcel?: Parcel;
+  /** İmar zarfı: yapı yaklaşma sınırı poligonu */
+  envelope?: Pt[];
+  /** Zarfın dışında kalan taban alanı (m²) */
+  overflow?: number;
+  /** Kotlandırma */
+  kot?: KotInfo;
 }
 
 // Planlı Alanlar İmar Yönetmeliği varsayılanları (plan notu yoksa)
@@ -94,9 +105,13 @@ export function siteBlocks(p: Program, setbacks: { front: number; side: number; 
 
 function zoningMulti(p: Program, L: BuildingLayout): ZoningResult {
   const z = p.zoning ?? { taks: null, kaks: null, maxFloors: null, hmax: null, frontSetback: null, sideSetback: null, rearSetback: null };
-  const setbacks = { front: z.frontSetback ?? DEFAULT_SETBACKS.front, side: z.sideSetback ?? DEFAULT_SETBACKS.side, rear: z.rearSetback ?? DEFAULT_SETBACKS.rear };
+  // yan / arka bahçe: 4 katın üzerindeki her kat için +0,50 m (md. 23/1-ç), en yüksek bloğa göre
+  const tallest = Math.max(1, ...(p.blocks ?? []).map((_, i) => blockView(p, i).floors.filter((f) => f.level >= 0).length));
+  const inc = Math.max(0, tallest - 4) * 0.5;
+  const setbacks = { front: z.frontSetback ?? DEFAULT_SETBACKS.front, side: (z.sideSetback ?? DEFAULT_SETBACKS.side) + inc, rear: (z.rearSetback ?? DEFAULT_SETBACKS.rear) + inc };
   const { blocks, gap, minGap } = siteBlocks(p, setbacks);
-  const siteArea = p.site.width * p.site.depth;
+  const parcel = parcelOf(p, setbacks);
+  const siteArea = parcel.area;
   const footprintArea = blocks.reduce((s, b) => s + b.L.W * b.L.D, 0);
   const grossTotal = blocks.reduce((s, b) => {
     const above = b.L.floors.filter((f) => f.z >= 0);
@@ -121,7 +136,7 @@ function zoningMulti(p: Program, L: BuildingLayout): ZoningResult {
     chk("Arka bahçe mesafesi", actual.rear, setbacks.rear, " m", false),
   ];
   if (blocks.length > 1) checks.push(chk("Bloklar arası mesafe", minGap, gap, " m", false));
-  return { siteArea, footprintArea, grossTotal, taks, kaks, setbacks, building: { x: sel?.x ?? 0, y: sel?.y ?? 0 }, actual, height, checks, blocks };
+  return { siteArea, footprintArea, grossTotal, taks, kaks, setbacks, building: { x: sel?.x ?? 0, y: sel?.y ?? 0 }, actual, height, checks, blocks, parcel, envelope: envelopeOf(parcel) };
 }
 
 const fmt = (v: number, d = 2) => v.toFixed(d);
@@ -129,11 +144,12 @@ const REFS: Record<string, string> = {
   TAKS: "İmar durumu · PAİY md. 4 (TAKS)",
   "KAKS (emsal)": "İmar durumu · PAİY md. 22 (emsal)",
   "Kat adedi": "İmar durumu",
-  "Bina yüksekliği": "İmar durumu · PAİY md. 25",
+  "Bina yüksekliği": "İmar durumu · PAİY md. 4/1-n, md. 10–12 (kot)",
   "Ön bahçe mesafesi": "İmar durumu · PAİY md. 23",
   "Yan bahçe mesafesi": "İmar durumu · PAİY md. 23",
   "Arka bahçe mesafesi": "İmar durumu · PAİY md. 23",
   "Bloklar arası mesafe": "PAİY md. 23",
+  "Kat adedi (yol genişliği)": "PAİY md. 9",
 };
 function chk(label: string, value: number, limit: number | null, unit = "", lessIsOk = true, d = 2): Check {
   return {
@@ -148,23 +164,57 @@ function chk(label: string, value: number, limit: number | null, unit = "", less
 export function zoningCheck(p: Program, L: BuildingLayout): ZoningResult {
   if (isMultiBlock(p)) return zoningMulti(p, L);
   const z = p.zoning ?? { taks: null, kaks: null, maxFloors: null, hmax: null, frontSetback: null, sideSetback: null, rearSetback: null };
-  const siteArea = p.site.width * p.site.depth;
   const above = L.floors.filter((f) => f.z >= 0);
   // taban alanı: zemin katın oturumu (girintili kütlede konsol altı ve avlu hariç)
   const footprintArea = above.length ? floorFootprintArea(L, above[0]) : L.W * L.D;
   const outdoorArea = above.reduce((s, f) => s + f.outdoor.filter((o) => o.carved !== "avlu" && o.carved !== "sundurma").reduce((a, o) => a + o.area, 0), 0);
   const grossTotal = above.reduce((s, f) => s + floorFootprintArea(L, f), 0) + outdoorArea;
-  const setbacks = {
+  const base = {
     front: z.frontSetback ?? DEFAULT_SETBACKS.front,
     side: z.sideSetback ?? DEFAULT_SETBACKS.side,
     rear: z.rearSetback ?? DEFAULT_SETBACKS.rear,
   };
-  const x = (p.site.width - L.W) / 2;
+  // parsel ve kenar tipleri; yan / arka mesafeye 4 katın üstündeki her kat için 0,50 m (md. 23/1-ç)
+  const parcel = parcelOf(p, base, above.length);
+  const siteArea = parcel.area;
+  const env = envelopeOf(parcel);
   const maxOut = Math.max(0, ...L.floors.flatMap((f) => f.outdoor.map((o) => o.rect.y + o.rect.h - L.D)));
-  const fitsFront = p.site.depth - L.D - maxOut - setbacks.front >= setbacks.rear;
-  const y = fitsFront ? setbacks.front : Math.max(0, (p.site.depth - L.D) / 2);
-  const actual = { front: y, side: x, rear: p.site.depth - y - L.D - maxOut };
-  const height = L.totalHeight; // ±0.00'dan saçak/çatı döşemesine
+  let x: number, y: number;
+  if (parcel.custom) ({ x, y } = placeInParcel(parcel, env, L.W, L.D + maxOut));
+  else {
+    x = (p.site.width - L.W) / 2;
+    const sbF = Math.max(...parcel.edges.filter((e) => e.role === "front" && Math.abs(e.a.y) < 1e-6 && Math.abs(e.b.y) < 1e-6).map((e) => e.setback), base.front);
+    const sbR = Math.max(0, ...parcel.edges.filter((e) => e.role !== "front" && Math.abs(e.a.y - p.site.depth) < 1e-6 && Math.abs(e.b.y - p.site.depth) < 1e-6).map((e) => e.setback));
+    const fitsFront = p.site.depth - L.D - maxOut - sbF >= sbR;
+    y = fitsFront ? sbF : Math.max(0, (p.site.depth - L.D) / 2);
+    // yan kenar yola bakıyorsa (köşe başı) ya da ikiz / bitişik nizamda bina yan sınırlar arasında yeniden ortalanır
+    const left = parcel.edges.find((e) => Math.abs(e.a.x) < 1e-6 && Math.abs(e.b.x) < 1e-6);
+    const right = parcel.edges.find((e) => Math.abs(e.a.x - p.site.width) < 1e-6 && Math.abs(e.b.x - p.site.width) < 1e-6);
+    if (left && right && Math.abs(left.setback - right.setback) > 1e-6) {
+      const free = p.site.width - L.W - left.setback - right.setback;
+      x = free >= 0 ? left.setback + free / 2 : (p.site.width - L.W) * (left.setback / (left.setback + right.setback || 1));
+    }
+  }
+  const brect = { x, y, w: L.W, h: L.D + maxOut };
+  const rd = roleDistances(parcel, brect);
+  // rol başına: sınır > 0 olan kenarlara en kısa uzaklık (ikiz/bitişik nizamda sınırı 0 olan kenar hariç)
+  const roleVal = (role: "front" | "side" | "rear") => {
+    const es = parcel.edges.filter((e) => e.role === role);
+    if (!es.length) return null;
+    const pos = es.filter((e) => e.setback > 0);
+    const use = pos.length ? pos : es;
+    const ds = use.map((e) => ({ d: rectSegDist(brect, e.a, e.b), need: e.setback }));
+    return ds.reduce((a, b) => (b.d - b.need < a.d - a.need ? b : a));
+  };
+  const setbacks = {
+    front: roleVal("front")?.need ?? base.front,
+    side: roleVal("side")?.need ?? 0,
+    rear: roleVal("rear")?.need ?? 0,
+  };
+  const actual = { front: roleVal("front")?.d ?? 0, side: roleVal("side")?.d ?? 0, rear: roleVal("rear")?.d ?? 0 };
+  // bina yüksekliği: binanın kot aldığı noktadan saçak seviyesine (md. 4/1-n)
+  const kot = kotInfo(p, L, { x, y }, parcel, setbacks.front);
+  const height = L.totalHeight - kot.kotPoint;
   const taks = footprintArea / siteArea;
   const kaks = grossTotal / siteArea;
 
@@ -173,17 +223,31 @@ export function zoningCheck(p: Program, L: BuildingLayout): ZoningResult {
     chk("KAKS (emsal)", kaks, z.kaks),
     chk("Kat adedi", above.length, z.maxFloors, "", true, 0),
     chk("Bina yüksekliği", height, z.hmax, " m"),
-    chk("Ön bahçe mesafesi", actual.front, setbacks.front, " m", false),
-    chk("Yan bahçe mesafesi", actual.side, setbacks.side, " m", false),
-    chk("Arka bahçe mesafesi", actual.rear, setbacks.rear, " m", false),
   ];
+  checks[3].note = `Kot alınan noktadan (${kot.method === "tabii" ? "köşe kotları ortalaması" : "tretuvar"}) saçağa`;
+  // imar planında kat adedi yoksa yol genişliğine göre en çok kat (md. 9)
+  const rw = Math.max(0, ...parcel.edges.filter((e) => e.kind === "yol").map((e) => e.roadWidth ?? 0));
+  if (z.maxFloors == null && rw > 0) checks.push(chk("Kat adedi (yol genişliği)", above.filter((f) => f.level >= 0).length, floorsByRoad(rw), "", true, 0));
+  const inc = Math.max(0, above.length - 4) * 0.5;
+  for (const [role, label] of [["front", "Ön bahçe mesafesi"], ["side", "Yan bahçe mesafesi"], ["rear", "Arka bahçe mesafesi"]] as const) {
+    const v = roleVal(role);
+    if (!v) continue;
+    const c = chk(label, v.d, v.need, " m", false);
+    if (role !== "front" && inc > 0) c.note = `${above.length} katlı binada 4 katın üzerindeki her kat için +0,50 m (md. 23/1-ç): sınır ${fmt(v.need - inc, 2)} + ${fmt(inc, 2)} m`;
+    checks.push(c);
+  }
+  if (parcel.corner) checks.push({ label: "Köşe başı parsel", value: `${parcel.edges.filter((e) => e.kind === "yol").length} yol cephesi`, limit: "—", ok: null, info: true, ref: "PAİY md. 13, 23/1-a", note: "Tüm yol cephelerinde ön bahçe mesafesi uygulanır; kot, yüksek olan yoldan verilir." });
   // imar zarfı (yapı yaklaşma sınırı) aşımı: zarfın dışında kalan taban alanı
-  const ov = envelopeOverflow(L, actual, setbacks);
-  if (ov.area > 0.05) {
+  const overflow = Math.max(0, brect.w * brect.h - (env.length >= 3 ? rectOverlapArea(env, brect) : 0));
+  if (overflow > 0.05) {
+    const sf = rd.shortfall;
     const c = checks.find((q) => q.ok === false && /bahçe/.test(q.label));
     const len = (v: number) => (v < 1 ? `${fmt(v * 100, 0)} cm` : `${fmt(v, 2).replace(".", ",")} m`);
-    if (c) c.note = `Bina yapı yaklaşma sınırını ${[ov.front && `önde ${len(ov.front)}`, ov.side && `yanda ${len(ov.side)}`, ov.rear && `arkada ${len(ov.rear)}`].filter(Boolean).join(", ")} aşıyor: ${fmt(ov.area, 2).replace(".", ",")} m² zarfın dışında`;
+    const parts = [sf.front > 0.005 && `önde ${len(sf.front)}`, sf.side > 0.005 && `yanda ${len(sf.side)}`, sf.rear > 0.005 && `arkada ${len(sf.rear)}`].filter(Boolean);
+    const txt = `Bina yapı yaklaşma sınırını ${parts.join(", ")} aşıyor: ${fmt(overflow, 2).replace(".", ",")} m² zarfın dışında`;
+    if (c) c.note = c.note ? `${txt}. ${c.note}` : txt;
   }
+  checks.push(...kot.checks.map((c) => ({ ...c, info: c.ok === null && !/girilmedi/.test(c.value) })));
   // Çıkmalar (PAİY md. 41): kapalı çıkma ≤ 1,50 m, altı ≥ 2,40 m, yan/arka çıkma parsel sınırına ≥ 3,00 m
   const ground = above[0];
   const cant = (ground?.outdoor ?? []).filter((o) => o.carved === "sundurma").map((o) => {
@@ -197,7 +261,14 @@ export function zoningCheck(p: Program, L: BuildingLayout): ZoningResult {
     if (Number.isFinite(edge)) checks.push(chk("Çıkma – parsel sınırı (md. 41)", edge, 3, " m", false));
   }
   // Otopark ihtiyacı daire büyüklüğüne göre regulation.ts'de denetlenir
-  return { siteArea, footprintArea, grossTotal, taks, kaks, setbacks, building: { x, y }, actual, height, checks };
+  return { siteArea, footprintArea, grossTotal, taks, kaks, setbacks, building: { x, y }, actual, height, checks, parcel, envelope: env, overflow, kot };
+}
+
+/** Yol genişliğine göre en çok kat adedi (bodrum hariç), PAİY md. 9/1-a */
+export function floorsByRoad(w: number) {
+  const t: [number, number][] = [[7, 2], [10, 3], [12, 4], [15, 5], [20, 6], [25, 8], [35, 10], [50, 14]];
+  for (const [lim, n] of t) if (w <= lim + 1e-9) return n;
+  return 18;
 }
 
 /** Açık otopark yerleri: ön bahçede, binanın sağ kenarına hizalı 2.5 × 5 m park yerleri (arsa koordinatı, sokak y=0). */
@@ -224,7 +295,9 @@ export function parkingFit(p: Program, L: BuildingLayout, z = zoningCheck(p, L))
   const pool = sitePool(p, L, z);
   const blocked: { x: number; y: number; w: number; h: number }[] = [{ x: b.x - 0.3, y: b.y + minOutY, w: L.W + 0.6, h: L.D - minOutY + 0.3 }];
   if (pool) blocked.push({ x: pool.x - 1.2, y: pool.y - 1.2, w: pool.w + 2.4, h: pool.h + 2.4 });
-  const free = (r: { x: number; y: number; w: number; h: number }) => r.x >= M - 1e-6 && r.x + r.w <= sw - M + 1e-6 && r.y >= -1e-6 && r.y + r.h <= sd - M + 1e-6
+  const inPoly = (r: { x: number; y: number; w: number; h: number }) => !z.parcel?.custom
+    || rectOverlapArea(z.parcel.poly, r) >= r.w * r.h - 0.05;
+  const free = (r: { x: number; y: number; w: number; h: number }) => inPoly(r) && r.x >= M - 1e-6 && r.x + r.w <= sw - M + 1e-6 && r.y >= -1e-6 && r.y + r.h <= sd - M + 1e-6
     && !blocked.some((q) => r.x < q.x + q.w && r.x + r.w > q.x && r.y < q.y + q.h && r.y + r.h > q.y)
     && !(walk && r.y < b.y && r.x < walk[1] && r.x + r.w > walk[0]);
   const stalls: Stall[] = [];
@@ -272,12 +345,14 @@ export function sitePool(p: Program, L: BuildingLayout, z = zoningCheck(p, L)): 
   const maxOut = Math.max(0, ...L.floors.flatMap((f) => f.outdoor.map((o) => o.rect.y + o.rect.h - L.D)));
   const by = z.building.y + L.D + maxOut;
   const name = room?.name ?? "Havuz";
+  const okIn = <T extends { x: number; y: number; w: number; h: number }>(r: T | null): T | null => !r || !z.parcel?.custom
+    || rectOverlapArea(z.parcel.poly, { x: r.x - 1.2, y: r.y - 1.2, w: r.w + 2.4, h: r.h + 2.4 }) >= (r.w + 2.4) * (r.h + 2.4) - 0.05 ? r : null;
   const fit = (x: number, y: number) => ({ x: Math.min(sw - w - 1.5, Math.max(1.5, x)), y, w, h, name });
-  if (sd - by >= h + 4 && sw >= w + 3) return fit(z.building.x + L.W / 2 - w / 2, by + 2.5);
+  if (sd - by >= h + 4 && sw >= w + 3) { const r = okIn(fit(z.building.x + L.W / 2 - w / 2, by + 2.5)); if (r) return r; }
   // yan bahçe: havuz uzun kenarı derinlik yönünde
   [w, h] = [h, w];
   const right = sw - (z.building.x + L.W);
-  if (right >= w + 3.5 && sd >= h + 3) return { x: z.building.x + L.W + 2, y: Math.min(sd - h - 1.5, Math.max(1.5, z.building.y + L.D / 2 - h / 2)), w, h, name };
-  if (z.building.x >= w + 3.5 && sd >= h + 3) return { x: z.building.x - 2 - w, y: Math.min(sd - h - 1.5, Math.max(1.5, z.building.y + L.D / 2 - h / 2)), w, h, name };
+  if (right >= w + 3.5 && sd >= h + 3 && okIn({ x: z.building.x + L.W + 2, y: Math.min(sd - h - 1.5, Math.max(1.5, z.building.y + L.D / 2 - h / 2)), w, h })) return { x: z.building.x + L.W + 2, y: Math.min(sd - h - 1.5, Math.max(1.5, z.building.y + L.D / 2 - h / 2)), w, h, name };
+  if (z.building.x >= w + 3.5 && sd >= h + 3 && okIn({ x: z.building.x - 2 - w, y: Math.min(sd - h - 1.5, Math.max(1.5, z.building.y + L.D / 2 - h / 2)), w, h })) return { x: z.building.x - 2 - w, y: Math.min(sd - h - 1.5, Math.max(1.5, z.building.y + L.D / 2 - h / 2)), w, h, name };
   return null;
 }

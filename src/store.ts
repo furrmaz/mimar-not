@@ -167,6 +167,7 @@ export function setCurrentProject(name: string) {
 const MIME: Record<string, string> = {
   svg: "image/svg+xml", png: "image/png", dxf: "application/dxf", glb: "model/gltf-binary", json: "application/json", pdf: "application/pdf", ifc: "application/x-step",
   mp4: "video/mp4", webm: "video/webm", csv: "text/csv;charset=utf-8",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", zip: "application/zip",
 };
 
 /** Çıktıyı kaydet: masaüstünde "Farklı kaydet" penceresi, tarayıcıda indirme. */

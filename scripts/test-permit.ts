@@ -105,7 +105,7 @@ for (const [name, p] of [["örnek", SAMPLE_PROGRAM], ["apartman bloğu", blockVi
   const sh = permitSheets(L, koc);
   ok(sh[0].title === "Vaziyet planı" && sh[0].no === "MIM-01" && sh[1].title === "İmar durumu özeti", "MIM-01 vaziyet, MIM-02 imar özeti");
   ok(sh.every((s, i) => s.no === `MIM-${String(i + 1).padStart(2, "0")}` && s.svg.includes(`>${s.no}<`)), `${sh.length} paftanın antedinde kendi numarası`);
-  ok(sh.some((s) => s.title === "Doğrama çizelgesi") && sh[sh.length - 1].title === "Alan tabloları", "çizelgeler ve alan tabloları sette");
+  ok(sh.some((s) => s.title === "Doğrama çizelgesi") && sh.some((s) => s.title === "Alan tabloları") && sh[sh.length - 1].title === "Isı yalıtımı özeti", "çizelgeler ve alan tabloları sette");
 }
 
 // ---- DXF: EK-4 katmanları
